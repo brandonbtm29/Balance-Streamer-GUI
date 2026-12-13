@@ -2,8 +2,12 @@
 
 All notable changes to Balance Streamer. Versions follow [Semantic Versioning](https://semver.org/):
 new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1.0.0 → 1.0.1).
+A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-13
+
+A new layout for each balance tab. Updating from 1.x keeps your tabs, saved tab configurations
+and settings; each tab opens with the Connect section showing.
 
 ### Changed
 - **New layout for each balance tab** (rail and panel). A strip above the chart shows the balance's
@@ -287,7 +291,8 @@ version number, tests and a proper README.
 Earlier versions were co-developed with Google Gemini in Antigravity; development continues with
 Claude (Anthropic).
 
-[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.1...v2.0.0
 [1.8.1]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.6.0...v1.7.0
