@@ -213,20 +213,16 @@ def test_restart_releases_the_single_instance_lock_first(window, monkeypatch):
     assert calls == ["release", "start", "quit"]
 
 
-def test_panel_order_restart_lets_go_of_the_balances_first(window, monkeypatch):
-    """Apply and Restart (Panel Management) restarts like Restart: ports closed, lock released."""
-    calls = _record_restart(monkeypatch)
-    tab = window.tab_objects[0]
-    monkeypatch.setattr(tab, "serial_thread", object())  # as if this balance were connected
-    monkeypatch.setattr(tab, "disconnect_serial", lambda: calls.append("disconnect"))
-    window.settings_tab.panel_widget.apply()
-    assert calls == ["disconnect", "release", "start", "quit"]  # the new copy can open the ports
-
-
-def _move_first_panel_to_the_end(panel_widget):
-    lst = panel_widget.list_left
+def _move_first_section_to_the_end(order_widget):
+    lst = order_widget.list_sections
     lst.addItem(lst.takeItem(0))
-    return [lst.item(i).text() for i in range(lst.count())]
+    return order_widget.order()
+
+
+def _rail_order(tab):
+    items = (tab.rail_layout.itemAt(i).widget() for i in range(tab.rail_layout.count()))
+    keys = {btn: key for key, btn in tab.section_buttons.items()}
+    return [keys[w] for w in items if w in keys]
 
 
 def _saved_config(window):
@@ -236,39 +232,38 @@ def _saved_config(window):
         return json.load(f)
 
 
-def test_panel_order_is_saved_and_restarts_through_restart_app(window, monkeypatch):
+def test_section_order_is_saved_and_applied_without_a_restart(window, monkeypatch):
+    """Settings → Section Order rearranges every open tab's rail at once; no restart needed."""
     restarts = []
     monkeypatch.setattr(window, "restart_app", lambda: restarts.append(True))
-    panel_widget = window.settings_tab.panel_widget
-    new_order = _move_first_panel_to_the_end(panel_widget)
-    panel_widget.apply()
-    assert restarts == [True]
-    assert _saved_config(window)["left_panel_order"] == new_order
+    order_widget = window.settings_tab.panel_widget
+    new_order = _move_first_section_to_the_end(order_widget)
+    try:
+        order_widget.apply()
+        assert restarts == []
+        assert _saved_config(window)["section_order"] == new_order
+        assert _rail_order(window.tab_objects[0]) == new_order
+        window.add_tab("Second")  # a tab opened later gets the same order
+        assert _rail_order(window.tab_objects[1]) == new_order
+    finally:
+        window.config.pop("section_order", None)
+        window.save_config()
 
 
-def test_panel_order_asks_first_while_recording(window, monkeypatch):
+def test_section_order_asks_nothing_while_recording(window, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    restarts, questions = [], []
-    monkeypatch.setattr(window, "restart_app", lambda: restarts.append(True))
-    answer = [QMessageBox.StandardButton.No]
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: questions.append(a[2]) or answer[0])
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: pytest.fail("nothing to ask"))
     tab = window.tab_objects[0]
     monkeypatch.setattr(tab, "recording", True)
-    panel_widget = window.settings_tab.panel_widget
-    before = _saved_config(window).get("left_panel_order") if os.path.exists(window.config_path) else None
-    new_order = _move_first_panel_to_the_end(panel_widget)
-
-    panel_widget.apply()  # "No": nothing changes
-    assert restarts == [] and len(questions) == 1
-    assert tab.tab_name in questions[0] and "Recover Session" in questions[0]
-    after = _saved_config(window).get("left_panel_order") if os.path.exists(window.config_path) else None
-    assert after == before and window.config.get("left_panel_order") != new_order
-
-    answer[0] = QMessageBox.StandardButton.Yes
-    panel_widget.apply()
-    assert restarts == [True]
-    assert _saved_config(window)["left_panel_order"] == new_order
+    order_widget = window.settings_tab.panel_widget
+    new_order = _move_first_section_to_the_end(order_widget)
+    try:
+        order_widget.apply()
+        assert _rail_order(tab) == new_order and tab.recording
+    finally:
+        window.config.pop("section_order", None)
+        window.save_config()
 
 
 def test_failed_start_exits_cleanly(tmp_path):

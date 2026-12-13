@@ -7,12 +7,14 @@ import sys
 import time
 
 from PyQt6 import sip
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -131,6 +133,26 @@ class MultiBalanceApp(QMainWindow):
         self.tabs.setMovable(True)
         layout.addWidget(self.tabs)
 
+        # Always there, at the right of the tab bar: Add Tab and Load Tab Configuration also live in
+        # each balance tab's Tab Management box, so with every balance tab closed they were gone.
+        self.btn_new_tab = QToolButton()
+        self.btn_new_tab.setText("+ New Tab")
+        self.btn_new_tab.setToolTip(
+            "Add a balance tab. The arrow opens a saved tab configuration (Save Tab Configuration)."
+        )
+        self.btn_new_tab.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        new_tab_menu = QMenu(self.btn_new_tab)
+        new_tab_menu.addAction("New Balance Tab", lambda: self.add_tab())
+        new_tab_menu.addAction("Load Tab Configuration...", lambda: self.open_saved_tab())
+        self.btn_new_tab.setMenu(new_tab_menu)
+        self.btn_new_tab.clicked.connect(lambda: self.add_tab())
+        self.tabs.setCornerWidget(self.btn_new_tab, Qt.Corner.TopRightCorner)
+        # A balance tab's own actions on the tab itself: right-click for a menu, double-click to rename.
+        tab_bar = self.tabs.tabBar()
+        tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        tab_bar.customContextMenuRequested.connect(self._tab_menu)
+        self.tabs.tabBarDoubleClicked.connect(self._rename_tab_at)
+
         self.tab_objects = []
 
         has_known = False
@@ -229,13 +251,6 @@ class MultiBalanceApp(QMainWindow):
         self.tabs.setCurrentWidget(self.settings_tab)
         self.settings_tab.sidebar.setCurrentRow(0)
         self.settings_tab.update_panel.offer_latest()
-
-    def toggle_button_text(self, checked):
-        self.config["show_button_text"] = checked
-        self.save_config()
-        for tab in self.tab_objects:
-            if hasattr(tab, "update_button_text"):
-                tab.update_button_text()
 
     def toggle_theme(self, checked=None):
         if checked is not None:
@@ -368,8 +383,51 @@ class MultiBalanceApp(QMainWindow):
 
     def add_tab(self, name=None):
         if not name:
-            name = f"Balance {self.tabs.count() + 1}"
+            name = f"Balance {len(self.tab_objects) + 1}"  # the Settings tab doesn't count
         self.add_tab_with_settings(name, "Bonvoisin", "")
+
+    def _balance_tab_at(self, index):
+        widget = self.tabs.widget(index) if index >= 0 else None
+        return widget if widget in self.tab_objects else None
+
+    def _rename_tab_at(self, index):
+        tab = self._balance_tab_at(index)
+        if tab is not None:
+            self.tabs.setCurrentWidget(tab)
+            self.rename_tab()
+
+    def tab_menu(self, tab):
+        """The right-click menu of a balance tab on the tab bar."""
+        menu = QMenu(self)
+        menu.addAction("Rename...", lambda: self._rename_tab_at(self.tabs.indexOf(tab)))
+        menu.addAction("Save Tab Configuration", lambda: tab.save_tab_config())
+        menu.addAction("Load Tab Configuration...", lambda: self.open_saved_tab())
+        menu.addSeparator()
+        menu.addAction("Close Tab", lambda: tab.close_tab())
+        return menu
+
+    def _tab_menu(self, pos):
+        tab_bar = self.tabs.tabBar()
+        tab = self._balance_tab_at(tab_bar.tabAt(pos))
+        if tab is not None:
+            self.tab_menu(tab).exec(tab_bar.mapToGlobal(pos))
+
+    def open_saved_tab(self):
+        """Load a saved tab configuration as a tab, also when no balance tab is open."""
+        if not self.config.get("saved_tabs"):
+            QMessageBox.information(
+                self,
+                "Load Tab Configuration",
+                "No saved tab configurations yet. In a balance tab, use Tab Management → Save Tab "
+                "Configuration to keep one.",
+            )
+            return
+        current = self.tabs.currentWidget()
+        tab = current if current in self.tab_objects else (self.tab_objects[0] if self.tab_objects else None)
+        if tab is None:
+            self.add_tab()  # an empty tab: loading the configuration fills it in
+            tab = self.tab_objects[-1]
+        tab.load_tab_config_dialog()
 
     def add_tab_with_settings(self, name, brand, port):
         existing_names = [t.tab_name for t in self.tab_objects if hasattr(t, "tab_name")]

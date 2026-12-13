@@ -1,4 +1,4 @@
-"""The Settings tab: application settings, panel order, global save settings and help."""
+"""The Settings tab: application settings, section order, global save settings and help."""
 
 import logging
 import os
@@ -33,7 +33,7 @@ from .guides import BalanceGuidesPage
 from .paths import APP_DIR, DATA_DIR, SETTINGS_FILES, SYNC_DATA_DIR
 from .shortcut_panel import ShortcutPanel
 from .update_panel import UpdatePanel
-from .widgets import CollapsibleBox, ReorderPanelsWidget
+from .widgets import CollapsibleBox, SectionOrderWidget
 
 
 class GlobalSavingSettingsWidget(QWidget):
@@ -248,11 +248,6 @@ class SettingsTab(QWidget):
         page_app = QWidget()
         l_app = QVBoxLayout(page_app)
 
-        self.chk_btn_text = QCheckBox("Show Button Text")
-        self.chk_btn_text.setChecked(self.app_ref.config.get("show_button_text", False))
-        self.chk_btn_text.clicked.connect(self.toggle_button_text)
-        l_app.addWidget(self.chk_btn_text)
-
         self.chk_dark_mode = QCheckBox("Dark Mode")
         self.chk_dark_mode.setChecked(self.app_ref.config.get("dark_mode", True))
         self.chk_dark_mode.clicked.connect(self.toggle_theme)
@@ -286,13 +281,13 @@ class SettingsTab(QWidget):
         self.sidebar.addItem("⚙ Application Settings")
         self.stack.addWidget(page_app)
 
-        # 2. Panel Management
+        # 2. Section Order: the order of the sections down the left of each balance tab
         page_panels = QWidget()
         l_panels = QVBoxLayout(page_panels)
-        self.panel_widget = ReorderPanelsWidget(self.app_ref)
+        self.panel_widget = SectionOrderWidget(self.app_ref)
         l_panels.addWidget(self.panel_widget)
 
-        self.sidebar.addItem("🗂 Panel Management")
+        self.sidebar.addItem("🗂 Section Order")
         self.stack.addWidget(page_panels)
 
         # 3. Global Settings & Metadata
@@ -383,13 +378,6 @@ class SettingsTab(QWidget):
         """Open Balance Guides at this brand's guide ("Start here" for an unknown brand)."""
         self.sidebar.setCurrentRow(self.stack.indexOf(self.guides_page))
         return self.guides_page.show_guide(brand)
-
-    def toggle_button_text(self, checked):
-        self.app_ref.config["show_button_text"] = checked
-        self.app_ref.save_config()
-        for tab in self.app_ref.tab_objects:
-            if hasattr(tab, "update_gui_components"):
-                tab.update_gui_components()
 
     def toggle_theme(self, checked):
         self.app_ref.config["dark_mode"] = checked
