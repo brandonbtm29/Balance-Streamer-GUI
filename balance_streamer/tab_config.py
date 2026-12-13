@@ -25,15 +25,20 @@ class TabConfigMixin:
     """Part of BalanceTab: saving and loading a tab's settings, in the app config and as named configurations."""
 
     def layout_state(self):
-        """This tab's dividers, for window_state.json."""
-        return {
+        """This tab's dividers and open section ("" = panel closed), for window_state.json."""
+        state = {
             key: getattr(self, attr).saveState().toHex().data().decode() for key, attr in SPLITTERS.items()
         }
+        state["section"] = self.current_section or ""
+        return state
 
     def restore_layout(self, layout):
         for key, attr in SPLITTERS.items():
             if isinstance(layout.get(key), str):
                 getattr(self, attr).restoreState(QByteArray.fromHex(layout[key].encode()))
+        section = layout.get("section")
+        if isinstance(section, str):  # only this computer's own layout has it; older ones keep the default
+            self.open_section(section or None)
 
     def save_tab_settings(self):
         if not self.app:

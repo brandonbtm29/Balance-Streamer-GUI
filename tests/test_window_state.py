@@ -51,13 +51,19 @@ def test_layout_is_saved_on_this_computer_not_in_config(window):
     window.config.pop("app_geometry", None)
     tab = window.tab_objects[0]
     size = _show_normal(window, QSize(700, 650))
-    tab.splitter.setSizes([300, 700, 300])
+    tab.open_section("flow")
+    tab.splitter.setSizes([300, 700])
     QApplication.processEvents()
     splitter_sizes = tab.splitter.sizes()
     window.close()  # saved on close
 
     state = _local_state()
-    assert state["geometry"] and set(state["tabs"][tab.tab_name]) == {"splitter_state", "mid_splitter_state"}
+    assert state["geometry"] and set(state["tabs"][tab.tab_name]) == {
+        "splitter_state",
+        "mid_splitter_state",
+        "section",
+    }
+    assert state["tabs"][tab.tab_name]["section"] == "flow"
     config = _saved_config(window)
     assert "app_geometry" not in config
     assert "splitter_state" not in config["known_balances"][tab.tab_name]["settings"]
@@ -68,6 +74,7 @@ def test_layout_is_saved_on_this_computer_not_in_config(window):
         assert again.size() == size
         same_tab = next(t for t in again.tab_objects if t.tab_name == tab.tab_name)
         assert same_tab.splitter.sizes() == splitter_sizes
+        assert same_tab.current_section == "flow"
 
 
 def test_layout_from_an_older_version_is_used_until_this_computer_has_its_own(window):

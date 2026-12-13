@@ -40,7 +40,11 @@ the run is still going. It was built for column experiments in a polymer enginee
 - **Cable memory**: each tab remembers its USB-to-serial cable by the cable's serial number, so the
   balance is found again after its cable moves to another USB socket or another computer. Cables
   without a serial number (many CH340 and Prolific ones) keep using the saved port.
-- **Tare, linear fit and pump calibration** from the side panels.
+- **One screen per balance**: live mass, flow rate and elapsed time above the chart, with labelled
+  Record, Save to Excel and Tare buttons. The settings are in sections down the left (Connect, Record,
+  Flow, Chart, Analysis, Saving, Notes, Tab): click one to open it beside the chart, click it again
+  to give the chart the whole width. Settings → Section Order sets their order.
+- **Tare, linear fit and pump calibration** from the Record, Analysis and Flow sections.
 - **Dark or light theme**, and panels you can collapse and reorder.
 - **Always know your version**: the bottom-right corner shows the version. When a newer release is
   out it turns orange ("out of date") with an **Update to …** link.
@@ -141,15 +145,19 @@ Version 1.0.0 has no update button: update it once by running `git pull` in the 
 ## Using it
 
 1. Plug in the balance and set it up as in the table above.
-2. In the balance tab, pick the **Balance Brand** and **COM Port** (Refresh Ports if it's missing),
+2. In the balance tab's **Connect** section, pick the **Balance Brand** and **COM Port** (Refresh Ports if it's missing),
    then **Connect**. Each computer remembers the port it used for each balance, so the same tab can
    be COM12 on Windows and `/dev/cu.usbserial-…` on a Mac. If a balance's port isn't on this
    computer, the tab says so and waits for you to pick one; it never connects to another port by
    itself, except where the balance's own cable is now (cable memory). Two tabs can't use the same
    port. Not sure of the brand? Choose the port and press **Detect**.
-3. Press **▶** to start recording. Press it again to stop.
+3. Press **▶ Record** above the chart to start recording, and **■ Stop** to stop.
 4. Press the Excel button to save, or set up **Auto-Save Settings** so it saves for you.
-5. Add a tab for each extra balance with **Tab Management → Add Tab**.
+5. Add a tab for each extra balance with **+ New Tab** at the right of the tab bar (or **Tab
+   Management → Add Tab**). **Save Tab Configuration** keeps a tab's brand, port and settings; the
+   arrow next to + New Tab (or **Load Tab Configuration**) opens one again, even after you closed it.
+   Tabs and saved configurations are kept in `config.json` in the settings folder, so computers that
+   share it see the same ones; each computer keeps its own port for each balance.
 
 The buttons across the top of each balance tab, left to right (hover over one to see its name):
 

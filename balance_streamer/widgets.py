@@ -1,16 +1,18 @@
-"""Small reusable widgets: collapsible panels and the panel-order editor."""
+"""Small reusable widgets: collapsible boxes, section groups and the section-order editor."""
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
-    QMessageBox,
+    QListWidgetItem,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
+
+from .sections import SECTION_KEYS, section_order, section_title
 
 
 class CollapsibleBox(QWidget):
@@ -46,76 +48,69 @@ class CollapsibleBox(QWidget):
         self.btn_toggle.setChecked(collapsed)
 
 
-class ReorderPanelsWidget(QWidget):
+class SectionGroup(QWidget):
+    """A group of settings inside a section's panel, with an optional bold title (not collapsible)."""
+
+    def __init__(self, title=None, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(2)
+        self.title_text = title or ""
+        if title:
+            label = QLabel(title)
+            font = label.font()
+            font.setBold(True)
+            label.setFont(font)
+            outer.addWidget(label)
+        self.content_widget = QWidget()
+        outer.addWidget(self.content_widget)
+
+    def setLayout(self, layout):
+        layout.setContentsMargins(0, 2, 0, 8)
+        self.content_widget.setLayout(layout)
+
+
+class SectionOrderWidget(QWidget):
+    """Settings → Section Order: drag the sections of the balance tabs' rail into the order you want."""
+
     def __init__(self, app_ref, parent=None):
         super().__init__(parent)
         self.app_ref = app_ref
 
         layout = QVBoxLayout(self)
-
-        lbl = QLabel("Drag and drop to reorder panels. The app will restart when applied.")
-        layout.addWidget(lbl)
-
-        lists_layout = QHBoxLayout()
-
-        left_grp = QGroupBox("Left Panel")
-        left_lay = QVBoxLayout(left_grp)
-        self.list_left = QListWidget()
-        self.list_left.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        left_order = self.app_ref.config.get(
-            "left_panel_order",
-            [
-                "Recording Settings",
-                "Derivative Engine",
-                "Secondary Smoothing",
-                "Pump Calibration",
-                "Axis Limits",
-                "Data Analysis",
-            ],
+        layout.addWidget(
+            QLabel("Drag the sections into the order you want down the left of each balance tab, then Apply.")
         )
-        self.list_left.addItems(left_order)
-        left_lay.addWidget(self.list_left)
-        lists_layout.addWidget(left_grp)
-
-        right_grp = QGroupBox("Right Panel")
-        right_lay = QVBoxLayout(right_grp)
-        self.list_right = QListWidget()
-        self.list_right.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        right_order = self.app_ref.config.get(
-            "right_panel_order", ["Tab Management", "Connection", "Experiment Notes"]
-        )
-        self.list_right.addItems(right_order)
-        right_lay.addWidget(self.list_right)
-        lists_layout.addWidget(right_grp)
-
-        layout.addLayout(lists_layout)
+        self.list_sections = QListWidget()
+        self.list_sections.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        layout.addWidget(self.list_sections)
+        self._fill(section_order(self.app_ref.config))
 
         btn_layout = QHBoxLayout()
-        btn_apply = QPushButton("Apply and Restart")
+        btn_default = QPushButton("Default Order")
+        btn_default.clicked.connect(lambda: self._fill(SECTION_KEYS))
+        btn_apply = QPushButton("Apply")
         btn_apply.clicked.connect(self.apply)
-
         btn_layout.addStretch()
+        btn_layout.addWidget(btn_default)
         btn_layout.addWidget(btn_apply)
         layout.addLayout(btn_layout)
 
+    def _fill(self, order):
+        self.list_sections.clear()
+        for key in order:
+            item = QListWidgetItem(section_title(key))
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            self.list_sections.addItem(item)
+
+    def order(self):
+        items = (self.list_sections.item(i) for i in range(self.list_sections.count()))
+        return [item.data(Qt.ItemDataRole.UserRole) for item in items]
+
     def apply(self):
-        """Save the new panel order and restart, the same way as Update and Restart."""
-        warning = self.app_ref.recording_warning()
-        if warning:  # ask first, as Update and Restart does
-            answer = QMessageBox.question(
-                self,
-                "Apply and Restart",
-                "The new panel order is used after a restart. Restart now?" + warning,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-        new_left = [self.list_left.item(i).text() for i in range(self.list_left.count())]
-        new_right = [self.list_right.item(i).text() for i in range(self.list_right.count())]
-        self.app_ref.config["left_panel_order"] = new_left
-        self.app_ref.config["right_panel_order"] = new_right
+        """Save the order and rearrange every open balance tab's rail now (no restart needed)."""
+        self.app_ref.config["section_order"] = self.order()
         self.app_ref.save_config()
-        # The usual restart: saves the tabs and window layout, disconnects every balance so the new
-        # copy can open their ports, releases the single-instance lock, then starts the new copy.
-        self.app_ref.restart_app()
+        for tab in self.app_ref.tab_objects:
+            tab.apply_section_order()

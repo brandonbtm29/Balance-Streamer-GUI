@@ -3,13 +3,15 @@
 import csv
 import datetime
 import logging
+import math
 import os
 import threading
 import time
 
 import matplotlib
 import serial
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -17,19 +19,23 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QProgressDialog,
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -44,10 +50,11 @@ from .detect import DetectionCancelled, Detector, save_sample
 from .export import ExportMixin
 from .flow import FlowMixin
 from .recovery import RecoveryMixin
+from .sections import DEFAULT_SECTION, SECTION_KEYS, section_icon, section_label, section_order, section_title
 from .serial_worker import SerialWorker, available_ports
 from .tab_config import TabConfigMixin
 from .update_panel import _Task
-from .widgets import CollapsibleBox
+from .widgets import SectionGroup
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +67,10 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.app = app
         self.tab_name = tab_name
         self.serial_thread = None
+        self.current_section = None  # the section whose panel is open (sections.py)
+        self._state_text = None  # what the status pill says now
+        self._last_value = None  # the latest reading, shown in the run strip even when not recording
+        self._last_unit = "g"
         self._detect_task = None  # Detect running in the background (detect.py)
         self._detect_progress = None
 
@@ -95,80 +106,68 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.prune_backup_file()
 
     def update_button_text(self):
-        show_text = self.app.config.get("show_button_text", False) if self.app else False
-
+        """The Record button says what pressing it does."""
         if self.recording:
-            self.btn_record.setText("⏹ Stop Recording" if show_text else "⏹")
+            self.btn_record.setText("■ Stop")
+            self.btn_record.setStyleSheet("background-color: #c0392b; color: white; font-weight: bold;")
         else:
-            self.btn_record.setText("▶ Start Recording" if show_text else "▶")
-
-        self.btn_clear.setText("🗑 Clear Data" if show_text else "🗑")
-        self.btn_save_excel.setText("📊 Save to Excel" if show_text else "📊")
-        self.btn_tare.setText("⚖ Tare Balance" if show_text else "⚖")
-        self.btn_save_graph.setText("🖼 Save Graph PNG" if show_text else "🖼")
-        self.btn_quick_save.setText("⚡ Quick Save" if show_text else "⚡")
-        self.btn_recover.setText("↺ Recover Session" if show_text else "↺")
+            self.btn_record.setText("▶ Resume" if self.times_sec else "▶ Record")
+            self.btn_record.setStyleSheet("background-color: #1e8449; color: white; font-weight: bold;")
 
     def build_ui(self):
+        """Run strip on top; below it the section rail, the open section's panel, and the chart and table."""
         main_layout = QVBoxLayout(self)
+        main_layout.setSpacing(8)
+        self._build_run_strip(main_layout)
 
-        self.top_action_layout = QHBoxLayout()
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        main_layout.addLayout(body, 1)
 
-        self.btn_record = QPushButton()
-        self.btn_record.setStyleSheet("background-color: #2ecc71; color: white; font-weight: bold;")
-        self.btn_record.clicked.connect(self.toggle_record)
-        self.btn_record.setToolTip("Start Recording")
-
-        self.btn_clear = QPushButton()
-        self.btn_clear.setStyleSheet("background-color: #e74c3c; color: white;")
-        self.btn_clear.clicked.connect(self.request_clear_data)
-        self.btn_clear.setToolTip("Clear Data")
-
-        self.btn_save_excel = QPushButton()
-        self.btn_save_excel.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold;")
-        self.btn_save_excel.clicked.connect(self.save_excel)
-        self.btn_save_excel.setToolTip("Save to Excel")
-
-        self.btn_tare = QPushButton()
-        self.btn_tare.clicked.connect(self.tare_balance)
-        self.btn_tare.setToolTip("Tare Balance")
-
-        self.btn_save_graph = QPushButton()
-        self.btn_save_graph.setStyleSheet("background-color: #2980b9; color: white;")
-        self.btn_save_graph.clicked.connect(self.save_graph)
-        self.btn_save_graph.setToolTip("Save Graph PNG")
-
-        self.btn_quick_save = QPushButton()
-        self.btn_quick_save.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold;")
-        self.btn_quick_save.setToolTip("Instantly overwrite the target Auto-Save file without prompting.")
-        self.btn_quick_save.clicked.connect(lambda checked=False: self.save_excel(quick_save=True))
-
-        self.top_action_layout.addWidget(self.btn_record)
-        self.top_action_layout.addWidget(self.btn_clear)
-        self.top_action_layout.addWidget(self.btn_save_excel)
-        self.top_action_layout.addWidget(self.btn_quick_save)
-        self.top_action_layout.addWidget(self.btn_tare)
-        self.top_action_layout.addWidget(self.btn_save_graph)
-        self.btn_recover = QPushButton()
-        self.btn_recover.setStyleSheet("background-color: #8e44ad; color: white; font-weight: bold;")
-        self.btn_recover.clicked.connect(self.prompt_session_recovery)
-        self.btn_recover.setToolTip("Recover Session")
-        self.top_action_layout.addWidget(self.btn_recover)
-        self.top_action_layout.addStretch()
-
-        main_layout.addLayout(self.top_action_layout)
+        # The rail: one button per section (filled in by _build_rail once the sections exist).
+        self.rail = QWidget()
+        self.rail.setObjectName("sectionRail")
+        self.rail.setStyleSheet(
+            "#sectionRail QToolButton { border: none; border-radius: 6px; padding: 6px 2px; }"
+            "#sectionRail QToolButton:checked { background: rgba(138, 180, 248, 0.2); color: palette(highlight);"
+            " font-weight: bold; }"
+            "#sectionRail QToolButton:hover:!checked { background: palette(alternate-base); }"
+        )
+        self.rail_layout = QVBoxLayout(self.rail)
+        self.rail_layout.setContentsMargins(0, 0, 6, 0)
+        self.rail_layout.setSpacing(2)
+        body.addWidget(self.rail)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
-        main_layout.addWidget(self.splitter)
+        self.splitter.setChildrenCollapsible(False)
+        body.addWidget(self.splitter, 1)
 
-        self.update_button_text()
+        # The panel: the open section's settings.
+        self.panel = QFrame()
+        self.panel.setMinimumWidth(260)
+        panel_layout = QVBoxLayout(self.panel)
+        panel_layout.setContentsMargins(8, 4, 8, 4)
+        header = QHBoxLayout()
+        self.lbl_panel_title = QLabel()
+        title_font = self.lbl_panel_title.font()
+        title_font.setBold(True)
+        title_font.setPointSizeF(title_font.pointSizeF() * 1.15)
+        self.lbl_panel_title.setFont(title_font)
+        header.addWidget(self.lbl_panel_title)
+        header.addStretch()
+        self.btn_close_panel = QToolButton()
+        self.btn_close_panel.setText("«")
+        self.btn_close_panel.setAutoRaise(True)
+        self.btn_close_panel.setToolTip("Close the panel; click a section on the left to open it again")
+        self.btn_close_panel.clicked.connect(lambda: self.open_section(None))
+        header.addWidget(self.btn_close_panel)
+        panel_layout.addLayout(header)
+        self.section_stack = QStackedWidget()
+        panel_layout.addWidget(self.section_stack, 1)
+        self.splitter.addWidget(self.panel)
 
-        # --- LEFT PANEL ---
-        left_widget = QWidget()
-        left_layout = QVBoxLayout(left_widget)
-        left_scroll = QScrollArea()
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setWidget(left_widget)
+        self._section_pages = {}
+        pages = {key: self._section_page(key) for key in SECTION_KEYS}
 
         def create_form_row(layout, label, default=""):
             row = QHBoxLayout()
@@ -179,229 +178,8 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             layout.addLayout(row)
             return ent
 
-        self.left_panels = {}
-
-        # Recording Settings
-        gb_rec = CollapsibleBox("Recording Settings")
-        l_rec = QVBoxLayout()
-        gb_rec.setLayout(l_rec)
-        self.ent_interval = create_form_row(l_rec, "Interval (s):", "1.0")
-
-        self.chk_auto_stop = QCheckBox("Enable Auto-Stop")
-        l_rec.addWidget(self.chk_auto_stop)
-        self.ent_auto_stop_min = create_form_row(l_rec, "Auto-Stop After (min):", "5.0")
-        self.ent_auto_stop_thresh = create_form_row(l_rec, "Flow Threshold:", "0.1")
-        self.left_panels["Recording Settings"] = gb_rec
-
-        # Derivative Engine
-        gb_der = CollapsibleBox("Derivative Engine")
-        l_der = QVBoxLayout()
-        gb_der.setLayout(l_der)
-        self.ent_savgol_win = create_form_row(l_der, "SavGol Window:", "5")
-        self.ent_savgol_poly = create_form_row(l_der, "SavGol Poly:", "3")
-        self.left_panels["Derivative Engine"] = gb_der
-
-        # Filtering
-        gb_filt = CollapsibleBox("Secondary Smoothing")
-        l_filt = QVBoxLayout()
-        gb_filt.setLayout(l_filt)
-        self.combo_filter = QComboBox()
-        self.combo_filter.addItems(["Mean", "Median", "EMA", "Butterworth", "Adaptive"])
-        self.combo_filter.currentTextChanged.connect(self.on_filter_change)
-        l_filt.addWidget(self.combo_filter)
-
-        self.lbl_filter_param = QLabel("Window Size (samples):")
-        l_filt.addWidget(self.lbl_filter_param)
-        self.ent_filter_param = QLineEdit("20")
-        l_filt.addWidget(self.ent_filter_param)
-
-        self.btn_apply_filter = QPushButton("Apply Smoothing")
-        self.btn_apply_filter.setStyleSheet("background-color: #27ae60; color: white;")
-        self.btn_apply_filter.clicked.connect(self.manual_apply_filters)
-        l_filt.addWidget(self.btn_apply_filter)
-
-        self.left_panels["Secondary Smoothing"] = gb_filt
-
-        # Calibration
-        gb_cal = CollapsibleBox("Pump Calibration")
-        gb_cal.set_collapsed(True)
-        l_cal = QVBoxLayout()
-        gb_cal.setLayout(l_cal)
-        self.ent_rpm = create_form_row(l_cal, "Pump RPM:", "30")
-        self.ent_rollers = create_form_row(l_cal, "Rollers:", "3")
-        self.btn_log_cal = QPushButton("Log Calibration Point")
-        self.btn_log_cal.setStyleSheet("background-color: #8e44ad; color: white; font-weight: bold;")
-        self.btn_log_cal.clicked.connect(self.log_calibration)
-        l_cal.addWidget(self.btn_log_cal)
-        self.left_panels["Pump Calibration"] = gb_cal
-
-        # Axis Limits
-        gb_axis = CollapsibleBox("Axis Limits")
-        gb_axis.set_collapsed(True)
-        l_axis = QVBoxLayout()
-        gb_axis.setLayout(l_axis)
-
-        self.chk_auto_x = QCheckBox("Auto Time")
-        self.chk_auto_x.setChecked(True)
-        self.chk_auto_y_mass = QCheckBox("Auto Mass")
-        self.chk_auto_y_mass.setChecked(True)
-        self.chk_auto_y_flow = QCheckBox("Auto Flow")
-        self.chk_auto_y_flow.setChecked(True)
-        self.chk_show_flow = QCheckBox("Show Flow Rate")
-        self.chk_show_flow.setChecked(True)
-        self.chk_show_flow.stateChanged.connect(self.toggle_flow_axis)
-
-        l_axis.addWidget(self.chk_auto_x)
-        l_axis.addWidget(self.chk_auto_y_mass)
-        l_axis.addWidget(self.chk_auto_y_flow)
-        l_axis.addWidget(self.chk_show_flow)
-
-        self.combo_xaxis = QComboBox()
-        self.combo_xaxis.addItems(["Duration", "Timestamp"])
-        l_axis.addWidget(QLabel("Plot X-Axis By:"))
-        l_axis.addWidget(self.combo_xaxis)
-
-        self.ent_xmin = create_form_row(l_axis, "X Min (min):", "0")
-        self.ent_xmax = create_form_row(l_axis, "X Max (min):", "10")
-        self.ent_ymin = create_form_row(l_axis, "Mass Min (g):", "0")
-        self.ent_ymax = create_form_row(l_axis, "Mass Max (g):", "100")
-        self.ent_flowmin = create_form_row(l_axis, "Flow Min:", "0")
-        self.ent_flowmax = create_form_row(l_axis, "Flow Max:", "20")
-
-        self.btn_apply_lims = QPushButton("Apply Manual Limits")
-        self.btn_apply_lims.clicked.connect(self.apply_axis_limits)
-        l_axis.addWidget(self.btn_apply_lims)
-        self.left_panels["Axis Limits"] = gb_axis
-
-        # Data Analysis
-        gb_ana = CollapsibleBox("Data Analysis")
-        l_ana = QVBoxLayout()
-        gb_ana.setLayout(l_ana)
-        self.ent_fit_start = create_form_row(l_ana, "Fit Start (min):", "0")
-        self.ent_fit_end = create_form_row(l_ana, "Fit End (min):", "10")
-        self.btn_apply_fit = QPushButton("Apply Linear Fit")
-        self.btn_apply_fit.setStyleSheet("background-color: #e67e22; color: white;")
-        self.btn_apply_fit.clicked.connect(self.apply_linear_fit)
-        l_ana.addWidget(self.btn_apply_fit)
-        self.left_panels["Data Analysis"] = gb_ana
-
-        left_order = (
-            self.app.config.get(
-                "left_panel_order",
-                [
-                    "Recording Settings",
-                    "Derivative Engine",
-                    "Secondary Smoothing",
-                    "Pump Calibration",
-                    "Axis Limits",
-                    "Data Analysis",
-                ],
-            )
-            if self.app
-            else [
-                "Recording Settings",
-                "Derivative Engine",
-                "Secondary Smoothing",
-                "Pump Calibration",
-                "Axis Limits",
-                "Data Analysis",
-            ]
-        )
-
-        for name in left_order:
-            if name in self.left_panels:
-                left_layout.addWidget(self.left_panels[name])
-
-        left_layout.addStretch()
-
-        self.splitter.addWidget(left_scroll)
-
-        # --- MIDDLE PANEL ---
-        mid_widget = QWidget()
-        mid_layout = QVBoxLayout(mid_widget)
-        self.mid_splitter = QSplitter(Qt.Orientation.Vertical)
-        mid_layout.addWidget(self.mid_splitter)
-
-        # Plot
-        self.fig, self.ax_mass = plt.subplots(figsize=(8, 6))
-        self.fig.patch.set_facecolor("white")
-        self.ax_mass.set_facecolor("white")
-        self.ax_flow = self.ax_mass.twinx()
-
-        self.ax_mass.set_title(f"{self.tab_name} - Live Weight Data", color="black")
-        self.ax_mass.set_xlabel("Time (minutes)", color="black")
-        self.ax_mass.set_ylabel("Weight (g)", color="#2980b9")
-        self.ax_mass.tick_params(axis="x", colors="black")
-        self.ax_mass.tick_params(axis="y", labelcolor="#2980b9")
-        self.ax_mass.grid(True, alpha=0.3, color="gray")
-
-        self.ax_flow.set_ylabel("Flow Rate (g/min)", color="#c0392b")
-        self.ax_flow.tick_params(axis="y", labelcolor="#c0392b")
-
-        (self.line_mass,) = self.ax_mass.plot(
-            [], [], marker="o", linestyle="-", color="#3498db", label="Mass"
-        )
-        (self.line_flow,) = self.ax_flow.plot([], [], marker="", linestyle="-", color="#e74c3c", label="Flow")
-        (self.line_fit,) = self.ax_mass.plot(
-            [], [], marker="", linestyle="--", color="#f1c40f", label="Linear Fit", linewidth=2.5
-        )
-        self.fig.tight_layout()
-
-        self.canvas = FigureCanvasQTAgg(self.fig)
-        self.mid_splitter.addWidget(self.canvas)
-
-        # Table
-        self.table = QTableWidget()
-        self.table.setColumnCount(4)
-        self.table.setHorizontalHeaderLabels(["Timestamp", "Duration (min)", "Mass (g)", "Flow (g/min)"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.mid_splitter.addWidget(self.table)
-
-        self.splitter.addWidget(mid_widget)
-
-        # --- RIGHT PANEL ---
-        right_widget = QWidget()
-        right_layout = QVBoxLayout(right_widget)
-        right_scroll = QScrollArea()
-        right_scroll.setMinimumWidth(360)
-        right_scroll.setWidgetResizable(True)
-        right_scroll.setWidget(right_widget)
-
-        # Tab Management
-        gb_tab = CollapsibleBox("Tab Management")
-        l_tab = QVBoxLayout()
-        gb_tab.setLayout(l_tab)
-
-        l_tab.addWidget(QLabel("New Tab Name:"))
-        self.ent_new_tab = QLineEdit()
-        l_tab.addWidget(self.ent_new_tab)
-
-        btn_add_tab = QPushButton("Add Tab")
-        btn_add_tab.clicked.connect(self.request_add_tab)
-        l_tab.addWidget(btn_add_tab)
-
-        btn_rename_tab = QPushButton("Rename Current Tab")
-        btn_rename_tab.clicked.connect(self.request_rename_tab)
-        l_tab.addWidget(btn_rename_tab)
-
-        self.btn_save_tab = QPushButton("Save Tab Configuration")
-        self.btn_save_tab.clicked.connect(self.save_tab_config)
-        l_tab.addWidget(self.btn_save_tab)
-
-        self.btn_load_tab = QPushButton("Load Tab Configuration")
-        self.btn_load_tab.clicked.connect(self.load_tab_config_dialog)
-        l_tab.addWidget(self.btn_load_tab)
-
-        self.btn_close_tab = QPushButton("✖ Close Tab")
-        self.btn_close_tab.setStyleSheet("background-color: #e74c3c; color: white;")
-        self.btn_close_tab.clicked.connect(self.close_tab)
-        l_tab.addWidget(self.btn_close_tab)
-
-        right_layout.addWidget(gb_tab)
-
-        # Connection
-        gb_conn = CollapsibleBox("Connection")
+        # --- Connect ---
+        gb_conn = SectionGroup()
         l_conn = QVBoxLayout()
         gb_conn.setLayout(l_conn)
         l_conn.addWidget(QLabel("Balance Brand:"))
@@ -440,11 +218,111 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
         self.lbl_status = QLabel("Status: Disconnected")
         self.lbl_status.setStyleSheet("color: gray; font-weight: bold;")
+        self.lbl_status.setWordWrap(True)
         l_conn.addWidget(self.lbl_status)
-        right_layout.addWidget(gb_conn)
+        pages["connect"].addWidget(gb_conn)
 
-        # Save Settings
-        gb_save = CollapsibleBox("Auto-Save Settings")
+        # --- Record ---
+        gb_rec = SectionGroup()
+        l_rec = QVBoxLayout()
+        gb_rec.setLayout(l_rec)
+        self.ent_interval = create_form_row(l_rec, "Interval (s):", "1.0")
+
+        self.chk_auto_stop = QCheckBox("Enable Auto-Stop")
+        l_rec.addWidget(self.chk_auto_stop)
+        self.ent_auto_stop_min = create_form_row(l_rec, "Auto-Stop After (min):", "5.0")
+        self.ent_auto_stop_thresh = create_form_row(l_rec, "Flow Threshold:", "0.1")
+        pages["record"].addWidget(gb_rec)
+
+        # --- Flow and smoothing ---
+        gb_der = SectionGroup("Derivative Engine")
+        l_der = QVBoxLayout()
+        gb_der.setLayout(l_der)
+        self.ent_savgol_win = create_form_row(l_der, "SavGol Window:", "5")
+        self.ent_savgol_poly = create_form_row(l_der, "SavGol Poly:", "3")
+        pages["flow"].addWidget(gb_der)
+
+        gb_filt = SectionGroup("Secondary Smoothing")
+        l_filt = QVBoxLayout()
+        gb_filt.setLayout(l_filt)
+        self.combo_filter = QComboBox()
+        self.combo_filter.addItems(["Mean", "Median", "EMA", "Butterworth", "Adaptive"])
+        self.combo_filter.currentTextChanged.connect(self.on_filter_change)
+        l_filt.addWidget(self.combo_filter)
+
+        self.lbl_filter_param = QLabel("Window Size (samples):")
+        l_filt.addWidget(self.lbl_filter_param)
+        self.ent_filter_param = QLineEdit("20")
+        l_filt.addWidget(self.ent_filter_param)
+
+        self.btn_apply_filter = QPushButton("Apply Smoothing")
+        self.btn_apply_filter.setStyleSheet("background-color: #27ae60; color: white;")
+        self.btn_apply_filter.clicked.connect(self.manual_apply_filters)
+        l_filt.addWidget(self.btn_apply_filter)
+        pages["flow"].addWidget(gb_filt)
+
+        gb_cal = SectionGroup("Pump Calibration")
+        l_cal = QVBoxLayout()
+        gb_cal.setLayout(l_cal)
+        self.ent_rpm = create_form_row(l_cal, "Pump RPM:", "30")
+        self.ent_rollers = create_form_row(l_cal, "Rollers:", "3")
+        self.btn_log_cal = QPushButton("Log Calibration Point")
+        self.btn_log_cal.setStyleSheet("background-color: #8e44ad; color: white; font-weight: bold;")
+        self.btn_log_cal.clicked.connect(self.log_calibration)
+        l_cal.addWidget(self.btn_log_cal)
+        pages["flow"].addWidget(gb_cal)
+
+        # --- Chart ---
+        gb_axis = SectionGroup("Axis Limits")
+        l_axis = QVBoxLayout()
+        gb_axis.setLayout(l_axis)
+
+        self.chk_auto_x = QCheckBox("Auto Time")
+        self.chk_auto_x.setChecked(True)
+        self.chk_auto_y_mass = QCheckBox("Auto Mass")
+        self.chk_auto_y_mass.setChecked(True)
+        self.chk_auto_y_flow = QCheckBox("Auto Flow")
+        self.chk_auto_y_flow.setChecked(True)
+        self.chk_show_flow = QCheckBox("Show Flow Rate")
+        self.chk_show_flow.setChecked(True)
+        self.chk_show_flow.stateChanged.connect(self.toggle_flow_axis)
+
+        l_axis.addWidget(self.chk_auto_x)
+        l_axis.addWidget(self.chk_auto_y_mass)
+        l_axis.addWidget(self.chk_auto_y_flow)
+        l_axis.addWidget(self.chk_show_flow)
+
+        self.combo_xaxis = QComboBox()
+        self.combo_xaxis.addItems(["Duration", "Timestamp"])
+        l_axis.addWidget(QLabel("Plot X-Axis By:"))
+        l_axis.addWidget(self.combo_xaxis)
+
+        self.ent_xmin = create_form_row(l_axis, "X Min (min):", "0")
+        self.ent_xmax = create_form_row(l_axis, "X Max (min):", "10")
+        self.ent_ymin = create_form_row(l_axis, "Mass Min (g):", "0")
+        self.ent_ymax = create_form_row(l_axis, "Mass Max (g):", "100")
+        self.ent_flowmin = create_form_row(l_axis, "Flow Min:", "0")
+        self.ent_flowmax = create_form_row(l_axis, "Flow Max:", "20")
+
+        self.btn_apply_lims = QPushButton("Apply Manual Limits")
+        self.btn_apply_lims.clicked.connect(self.apply_axis_limits)
+        l_axis.addWidget(self.btn_apply_lims)
+        pages["chart"].addWidget(gb_axis)
+
+        # --- Analysis ---
+        gb_ana = SectionGroup("Linear Fit")
+        l_ana = QVBoxLayout()
+        gb_ana.setLayout(l_ana)
+        self.ent_fit_start = create_form_row(l_ana, "Fit Start (min):", "0")
+        self.ent_fit_end = create_form_row(l_ana, "Fit End (min):", "10")
+        self.btn_apply_fit = QPushButton("Apply Linear Fit")
+        self.btn_apply_fit.setStyleSheet("background-color: #e67e22; color: white;")
+        self.btn_apply_fit.clicked.connect(self.apply_linear_fit)
+        l_ana.addWidget(self.btn_apply_fit)
+        pages["analysis"].addWidget(gb_ana)
+
+        # --- Saving ---
+        gb_save = SectionGroup("Auto-Save")
         l_save = QVBoxLayout()
         gb_save.setLayout(l_save)
 
@@ -501,11 +379,9 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
         self.combo_autosave.currentIndexChanged.connect(self.toggle_autosave_interval)
         self.toggle_autosave_interval()
+        pages["saving"].addWidget(gb_save)
 
-        right_layout.addWidget(gb_save)
-
-        # Metadata Tokens
-        self.gb_tokens = CollapsibleBox("Metadata Tokens")
+        self.gb_tokens = SectionGroup("Metadata Tokens")
         self.tokens_outer_layout = QVBoxLayout()
         self.gb_tokens.setLayout(self.tokens_outer_layout)
         self.l_tokens = QFormLayout()
@@ -517,24 +393,267 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.tokens_outer_layout.addWidget(self.btn_add_tab_token)
 
         self.token_inputs = {}
-        right_layout.addWidget(self.gb_tokens)
+        pages["saving"].addWidget(self.gb_tokens)
         self.refresh_tokens()
 
-        # Notes
-        gb_notes = CollapsibleBox("Experiment Notes")
+        # --- Notes ---
+        gb_notes = SectionGroup()
         l_notes = QVBoxLayout()
         gb_notes.setLayout(l_notes)
         self.txt_notes = QTextEdit()
-        self.txt_notes.setMinimumHeight(150)
+        self.txt_notes.setMinimumHeight(220)
         l_notes.addWidget(self.txt_notes)
-        right_layout.addWidget(gb_notes)
+        pages["notes"].addWidget(gb_notes)
 
-        # btn_save_tab moved to Tab Management
+        # --- This tab (also on the tab bar: + New Tab, and a right-click on a tab) ---
+        gb_tab = SectionGroup()
+        l_tab = QVBoxLayout()
+        gb_tab.setLayout(l_tab)
 
-        right_layout.addStretch()
-        self.splitter.addWidget(right_scroll)
+        l_tab.addWidget(QLabel("New Tab Name:"))
+        self.ent_new_tab = QLineEdit()
+        l_tab.addWidget(self.ent_new_tab)
 
-        self.splitter.setSizes([300, 600, 300])
+        btn_add_tab = QPushButton("Add Tab")
+        btn_add_tab.clicked.connect(self.request_add_tab)
+        l_tab.addWidget(btn_add_tab)
+
+        btn_rename_tab = QPushButton("Rename Current Tab")
+        btn_rename_tab.clicked.connect(self.request_rename_tab)
+        l_tab.addWidget(btn_rename_tab)
+
+        self.btn_save_tab = QPushButton("Save Tab Configuration")
+        self.btn_save_tab.clicked.connect(self.save_tab_config)
+        l_tab.addWidget(self.btn_save_tab)
+
+        self.btn_load_tab = QPushButton("Load Tab Configuration")
+        self.btn_load_tab.clicked.connect(self.load_tab_config_dialog)
+        l_tab.addWidget(self.btn_load_tab)
+
+        self.btn_close_tab = QPushButton("✖ Close Tab")
+        self.btn_close_tab.setStyleSheet("background-color: #e74c3c; color: white;")
+        self.btn_close_tab.clicked.connect(self.close_tab)
+        l_tab.addWidget(self.btn_close_tab)
+        pages["tab"].addWidget(gb_tab)
+
+        for page_layout in pages.values():
+            page_layout.addStretch()
+
+        # --- Chart and readings table ---
+        mid_widget = QWidget()
+        mid_layout = QVBoxLayout(mid_widget)
+        mid_layout.setContentsMargins(0, 0, 0, 0)
+        self.mid_splitter = QSplitter(Qt.Orientation.Vertical)
+        mid_layout.addWidget(self.mid_splitter)
+
+        # Plot
+        self.fig, self.ax_mass = plt.subplots(figsize=(8, 6))
+        self.fig.patch.set_facecolor("white")
+        self.ax_mass.set_facecolor("white")
+        self.ax_flow = self.ax_mass.twinx()
+
+        self.ax_mass.set_title(f"{self.tab_name} - Live Weight Data", color="black")
+        self.ax_mass.set_xlabel("Time (minutes)", color="black")
+        self.ax_mass.set_ylabel("Weight (g)", color="#2980b9")
+        self.ax_mass.tick_params(axis="x", colors="black")
+        self.ax_mass.tick_params(axis="y", labelcolor="#2980b9")
+        self.ax_mass.grid(True, alpha=0.3, color="gray")
+
+        self.ax_flow.set_ylabel("Flow Rate (g/min)", color="#c0392b")
+        self.ax_flow.tick_params(axis="y", labelcolor="#c0392b")
+
+        (self.line_mass,) = self.ax_mass.plot(
+            [], [], marker="o", linestyle="-", color="#3498db", label="Mass"
+        )
+        (self.line_flow,) = self.ax_flow.plot([], [], marker="", linestyle="-", color="#e74c3c", label="Flow")
+        (self.line_fit,) = self.ax_mass.plot(
+            [], [], marker="", linestyle="--", color="#f1c40f", label="Linear Fit", linewidth=2.5
+        )
+        self.fig.tight_layout()
+
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        self.mid_splitter.addWidget(self.canvas)
+
+        # Table
+        self.table = QTableWidget()
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels(["Timestamp", "Duration (min)", "Mass (g)", "Flow (g/min)"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.mid_splitter.addWidget(self.table)
+        self.mid_splitter.setSizes([600, 200])
+
+        self.splitter.addWidget(mid_widget)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([320, 900])
+
+        self.section_buttons = {}
+        self._build_rail()
+        self.open_section(DEFAULT_SECTION)
+
+    # --- the run strip: status, live readings and what you press during a run ----------------------
+
+    def _build_run_strip(self, main_layout):
+        self.run_strip = QFrame()
+        self.run_strip.setObjectName("runStrip")
+        self.run_strip.setStyleSheet(
+            "#runStrip { border: 1px solid palette(mid); border-radius: 8px; background: palette(base); }"
+        )
+        strip = QHBoxLayout(self.run_strip)
+        strip.setContentsMargins(12, 6, 12, 6)
+        strip.setSpacing(20)
+
+        self.lbl_state = QLabel()
+        strip.addWidget(self.lbl_state)
+        self.lbl_mass_value = self._readout(strip, "Mass")
+        self.lbl_flow_value = self._readout(strip, "Flow")
+        self.lbl_elapsed_value = self._readout(strip, "Elapsed")
+        strip.addStretch()
+
+        self.btn_record = QPushButton()
+        self.btn_record.setMinimumWidth(110)
+        self.btn_record.clicked.connect(self.toggle_record)
+        strip.addWidget(self.btn_record)
+
+        self.btn_save_excel = QPushButton("Save to Excel")
+        self.btn_save_excel.clicked.connect(self.save_excel)
+        strip.addWidget(self.btn_save_excel)
+
+        self.btn_tare = QPushButton("Tare")
+        self.btn_tare.setToolTip("Tare the balance")
+        self.btn_tare.clicked.connect(self.tare_balance)
+        strip.addWidget(self.btn_tare)
+
+        self.btn_more = QPushButton("More")
+        more = QMenu(self.btn_more)
+        more.setToolTipsVisible(True)
+        self.act_quick_save = more.addAction("Quick Save", lambda: self.save_excel(quick_save=True))
+        self.act_quick_save.setToolTip("Overwrite the last Auto-Save file without asking.")
+        self.act_save_graph = more.addAction("Save Graph PNG", lambda: self.save_graph())
+        self.act_recover = more.addAction("Recover Session", lambda: self.prompt_session_recovery())
+        more.addSeparator()
+        self.act_clear = more.addAction("Clear Data", lambda: self.request_clear_data())
+        self.btn_more.setMenu(more)
+        strip.addWidget(self.btn_more)
+
+        main_layout.addWidget(self.run_strip)
+        self.update_button_text()
+        self._update_run_strip()
+
+    def _readout(self, layout, caption):
+        box = QVBoxLayout()
+        box.setSpacing(0)
+        label = QLabel(caption)
+        label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        value = QLabel("—")
+        font = value.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.35)
+        value.setFont(font)
+        box.addWidget(label)
+        box.addWidget(value)
+        layout.addLayout(box)
+        return value
+
+    def _update_run_strip(self):
+        """The status pill and the live readings above the chart (also called by the 2 Hz timer)."""
+        worker = self.serial_thread
+        is_running = getattr(worker, "isRunning", None)
+        try:
+            connected = bool(is_running and is_running())
+        except RuntimeError:  # the thread object is already gone
+            connected = False
+        if connected:
+            where = f"{getattr(worker, 'port', '')} · {self.combo_brand.currentText()}"
+            text, colour = (
+                (f"● Recording · {where}", "#1e8449")
+                if self.recording
+                else (f"● Connected · {where}", "#1f6fbf")
+            )
+        elif self.recording:
+            text, colour = "● Recording · not connected", "#b9770e"
+        else:
+            text, colour = "● Not connected", "#5f6368"
+        if text != self._state_text:
+            self._state_text = text
+            self.lbl_state.setText(text)
+            self.lbl_state.setStyleSheet(
+                f"background: {colour}; color: white; font-weight: bold; border-radius: 10px; padding: 3px 10px;"
+            )
+
+        value = self._last_value
+        unit = self._last_unit or "g"
+        self.lbl_mass_value.setText(f"{value:.3f} {unit}" if connected and value is not None else "—")
+        flow = self.flow_rates[-1] if self.flow_rates else None
+        if isinstance(flow, (int, float)) and math.isfinite(flow):
+            self.lbl_flow_value.setText(f"{flow:.4f} {unit}/min")
+        else:
+            self.lbl_flow_value.setText("—")
+        seconds = int(self.times_sec[-1]) if self.times_sec else 0
+        self.lbl_elapsed_value.setText(f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}")
+
+    # --- the sections down the left (sections.py) -----------------------------------------------
+
+    def _section_page(self, key):
+        """An empty, scrolling page for one section; returns the layout to fill."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(2, 2, 6, 2)
+        layout.setSpacing(6)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(page)
+        self.section_stack.addWidget(scroll)
+        self._section_pages[key] = scroll
+        return layout
+
+    def _build_rail(self):
+        on_color = self.palette().color(QPalette.ColorRole.Highlight).name()
+        for key in SECTION_KEYS:
+            btn = QToolButton()
+            btn.setText(section_label(key))
+            btn.setIcon(section_icon(key, on_color))
+            btn.setIconSize(QSize(22, 22))
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            btn.setCheckable(True)
+            btn.setFixedWidth(68)
+            btn.setToolTip(section_title(key))
+            btn.clicked.connect(lambda checked=False, k=key: self.toggle_section(k))
+            self.section_buttons[key] = btn
+        self.apply_section_order()
+
+    def apply_section_order(self):
+        """Put the rail's buttons in the order from Settings → Section Order."""
+        while self.rail_layout.count():
+            self.rail_layout.takeAt(0)  # the buttons stay; only the layout's items go
+        for key in section_order(self.app.config if self.app else {}):
+            self.rail_layout.addWidget(self.section_buttons[key])
+        self.rail_layout.addStretch()
+
+    def toggle_section(self, key):
+        """A rail button: open its section, or close the panel if it is the one already open."""
+        self.open_section(None if key == self.current_section else key)
+
+    def open_section(self, key):
+        """Show this section beside the chart. None closes the panel, so the chart gets the width."""
+        if key not in self._section_pages:
+            key = None
+        self.current_section = key
+        for k, btn in self.section_buttons.items():
+            btn.setChecked(k == key)
+        if key is None:
+            self.panel.hide()
+            return
+        self.lbl_panel_title.setText(section_title(key))
+        self.section_stack.setCurrentWidget(self._section_pages[key])
+        if self.panel.isHidden():
+            self.panel.show()
+            sizes = self.splitter.sizes()
+            if sizes and sizes[0] < self.panel.minimumWidth():
+                total = sum(sizes)
+                width = 320 if total > 900 else self.panel.minimumWidth()
+                self.splitter.setSizes([width, max(total - width, 1)])
 
     def refresh_local_token_buttons(self):
         while self.local_token_grid.count():
@@ -857,6 +976,8 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
     def on_data_received(self, value, unit, read_time=None):
         """A reading from the serial thread. read_time is when the line arrived (time.time())."""
+        self._last_value = value
+        self._last_unit = unit or self._last_unit
         if not self.recording:
             return
         if read_time is None:
@@ -904,6 +1025,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
                 self.unit_set = True
 
     def update_gui_components(self):
+        self._update_run_strip()
         n = len(self.times_sec)
         n_items = self.table.rowCount()
         needs_redraw = False
@@ -912,6 +1034,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             self.calculate_flows()
             self.last_flow_calc_n = n
             needs_redraw = True
+            self._update_run_strip()  # show the new flow rate now, not on the next tick
 
             if self.recording and self.chk_auto_stop.isChecked():
                 if len(self.flow_rates) > 0 and self.flow_rates[-1] is not None:
@@ -1038,12 +1161,10 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             self.recording = True
             self.last_activity_time = time.time()
             self.ax_mass.set_title(f"{self.tab_name} - Live Weight Data (RECORDING)", color="black")
-            self.btn_record.setStyleSheet("background-color: #e74c3c; color: white;")
             self.update_button_text()
         else:
             self.recording = False
             self.ax_mass.set_title(f"{self.tab_name} - Live Weight Data (PAUSED)", color="black")
-            self.btn_record.setStyleSheet("background-color: #2ecc71; color: white; font-weight: bold;")
             self.update_button_text()
 
             if hasattr(self, "chk_save_on_pause") and self.chk_save_on_pause.isChecked():

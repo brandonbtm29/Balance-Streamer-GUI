@@ -5,6 +5,27 @@ new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1
 
 ## [Unreleased]
 
+### Changed
+- **New layout for each balance tab** (rail and panel). A strip above the chart shows the balance's
+  state (not connected, connected or recording, with its port and brand), the live mass, the flow
+  rate and the elapsed time, with **Record/Stop**, **Save to Excel**, **Tare** and **More** (Quick
+  Save, Save Graph PNG, Recover Session, Clear Data) as labelled buttons. Down the left, one button
+  per section (Connect, Record, Flow, Chart, Analysis, Saving, Notes, Tab) opens that section's
+  settings in a panel beside the chart; clicking it again, or «, closes the panel so the chart gets
+  the whole width. Each computer remembers which section was open, and the panel's width.
+  All settings and buttons are the same as before; they moved from the two side columns into the sections.
+- **Settings → Section Order** replaces Panel Management: drag the sections into the order you want
+  and press Apply. Every open tab changes at once, without a restart.
+- A balance tab's own actions are also on the tab itself: right-click it for Rename, Save Tab
+  Configuration, Load Tab Configuration and Close Tab, or double-click it to rename it.
+- **Show Button Text** is gone from Settings: the buttons above the chart always have labels.
+
+### Fixed
+- **With every balance tab closed there was no way to add one**: Add Tab and Load Tab Configuration
+  are in each balance tab's Tab Management box. A **+ New Tab** button at the right of the tab bar is
+  now always there; its arrow opens **Load Tab Configuration...** (saved tab configurations).
+- A new tab's default name no longer counts the Settings tab (it was "Balance 3" next to "Balance 1").
+
 ## [1.8.1] - 2026-11-27
 
 ### Fixed
