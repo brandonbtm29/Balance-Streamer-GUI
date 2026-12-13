@@ -134,3 +134,22 @@ def test_open_section_is_restored_and_closed_counts(tab):
     assert tab.current_section == "analysis"
     tab.restore_layout({})  # an older layout without it: unchanged
     assert tab.current_section == "analysis"
+
+
+@pytest.mark.parametrize("old_sizes", [[380, 1000, 380], [0, 1000, 380]])
+def test_dividers_saved_by_1_8_leave_the_panel_and_chart_usable(tab, old_sizes):
+    """1.8 saved a three-column divider (left column, chart, right column); 2.0's has two parts."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QSplitter, QWidget
+
+    old = QSplitter(Qt.Orientation.Horizontal)
+    for _ in old_sizes:
+        old.addWidget(QWidget())
+    old.resize(sum(old_sizes) + 20, 600)
+    old.setSizes(old_sizes)
+    tab.restore_layout({"splitter_state": old.saveState().toHex().data().decode()})
+    assert not tab.splitter.childrenCollapsible()
+    assert tab.current_section == DEFAULT_SECTION
+    panel, chart = tab.splitter.sizes()
+    assert panel >= tab.panel.minimumWidth()
+    assert chart > 0

@@ -649,11 +649,15 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.section_stack.setCurrentWidget(self._section_pages[key])
         if self.panel.isHidden():
             self.panel.show()
-            sizes = self.splitter.sizes()
-            if sizes and sizes[0] < self.panel.minimumWidth():
-                total = sum(sizes)
-                width = 320 if total > 900 else self.panel.minimumWidth()
-                self.splitter.setSizes([width, max(total - width, 1)])
+            self.keep_panel_wide_enough()
+
+    def keep_panel_wide_enough(self):
+        """Give an open panel a usable width back if its divider left it narrower than its minimum."""
+        sizes = self.splitter.sizes()
+        total = sum(sizes)
+        if len(sizes) == 2 and total and sizes[0] < self.panel.minimumWidth():
+            width = 320 if total > 900 else self.panel.minimumWidth()
+            self.splitter.setSizes([width, max(total - width, 1)])
 
     def refresh_local_token_buttons(self):
         while self.local_token_grid.count():
