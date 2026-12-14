@@ -11,6 +11,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -22,9 +23,12 @@ from PyQt6.QtWidgets import (
 
 import single_instance
 
+from . import __version__
 from .balance_tab import BalanceTab
 from .cables import cable_of, holds_other_cable, port_with_cable, usable_cable
 from .paths import APP_DIR, CONFIG_DIR
+from .remote_host import RemoteHost, RemoteSettings, RemoteSettingsPage
+from .remote_view import RemoteTabView, RemoteView
 from .serial_worker import port_details
 from .settings_tab import SettingsTab
 from .theme import apply_theme
@@ -37,6 +41,7 @@ log = logging.getLogger(__name__)
 # folder SyncThing shares between computers, and a Mac's layout doesn't fit the Windows PC.
 WINDOW_STATE_FILE = "window_state.json"
 WINDOW_STATE_PATH = os.path.join(APP_DIR, WINDOW_STATE_FILE)
+REMOTE_DIR = APP_DIR  # Sharing's settings and pairings: this computer's own (tests use a temp folder)
 
 
 def load_window_state():
@@ -143,12 +148,12 @@ class MultiBalanceApp(QMainWindow):
         self.btn_new_tab = QToolButton()
         self.btn_new_tab.setText("+ New Tab")
         self.btn_new_tab.setToolTip("Add an empty balance tab.")
-        self.btn_new_tab.clicked.connect(lambda: self.add_tab())
+        self.btn_new_tab.clicked.connect(self._new_tab_clicked)
         corner.addWidget(self.btn_new_tab)
         self.btn_open_saved_tab = QToolButton()
         self.btn_open_saved_tab.setText("📂 Load Tab Configuration")
         self.btn_open_saved_tab.setToolTip("Open a tab saved with Save Tab Configuration.")
-        self.btn_open_saved_tab.clicked.connect(lambda: self.open_saved_tab())
+        self.btn_open_saved_tab.clicked.connect(self._open_saved_clicked)
         corner.addWidget(self.btn_open_saved_tab)
         self.tabs.setCornerWidget(self.tab_corner, Qt.Corner.TopRightCorner)
         # A balance tab's own actions on the tab itself: right-click for a menu, double-click to rename.
@@ -173,8 +178,19 @@ class MultiBalanceApp(QMainWindow):
         self.tabs.insertTab(0, settings_tab, "Settings")
         self.tabs.setCurrentIndex(1)  # Default to showing the first balance tab instead of settings
 
+        # Sharing (remote_host.py, remote_view.py): other computers may show this one's tabs, and
+        # the Computer box shows another computer's tabs here. Settings kept on this computer only.
+        self.remote_settings = RemoteSettings(REMOTE_DIR)
+        self.remote_host = RemoteHost(self, REMOTE_DIR, self.remote_settings, __version__)
+        settings_tab.add_page("🌐 Sharing", RemoteSettingsPage(self.remote_host))
+        self.remote_view = RemoteView(self, self.remote_settings, REMOTE_DIR)
+        corner.insertWidget(0, self.remote_view.box)
+
         # Bottom-right corner: the version, and a warning when a newer release is out.
         self.version_status = VersionStatus()
+        self.remote_watchers = QLabel("")
+        self.statusBar().addPermanentWidget(self.remote_watchers)
+        self.remote_host.watchers_changed.connect(self.remote_watchers.setText)
         self.statusBar().addPermanentWidget(self.version_status)
         settings_tab.update_panel.checked.connect(self.version_status.show_result)
         self.version_status.update_clicked.connect(self.show_update)
@@ -249,6 +265,20 @@ class MultiBalanceApp(QMainWindow):
         if self.settings_tab.update_panel.check_on_start():
             QTimer.singleShot(1500, lambda: self.settings_tab.update_panel.check(quiet=True))
         QTimer.singleShot(800, self.settings_tab.shortcut_panel.startup_check)
+        self.remote_host.apply_settings()
+        QTimer.singleShot(300, self.remote_view.restore)
+
+    def _new_tab_clicked(self):
+        if self.remote_view.active:
+            self.remote_view.new_tab()
+        else:
+            self.add_tab()
+
+    def _open_saved_clicked(self):
+        if self.remote_view.active:
+            self.remote_view.open_saved_tab()
+        else:
+            self.open_saved_tab()
 
     def show_update(self):
         """Open Settings → Application Settings and show the update offer."""
@@ -395,6 +425,10 @@ class MultiBalanceApp(QMainWindow):
         return widget if widget in self.tab_objects else None
 
     def _rename_tab_at(self, index):
+        widget = self.tabs.widget(index) if index >= 0 else None
+        if isinstance(widget, RemoteTabView):
+            widget.rename()
+            return
         tab = self._balance_tab_at(index)
         if tab is not None:
             self.tabs.setCurrentWidget(tab)
@@ -412,6 +446,10 @@ class MultiBalanceApp(QMainWindow):
 
     def _tab_menu(self, pos):
         tab_bar = self.tabs.tabBar()
+        widget = self.tabs.widget(tab_bar.tabAt(pos))
+        if isinstance(widget, RemoteTabView):
+            self.remote_view.tab_menu(widget).exec(tab_bar.mapToGlobal(pos))
+            return
         tab = self._balance_tab_at(tab_bar.tabAt(pos))
         if tab is not None:
             self.tab_menu(tab).exec(tab_bar.mapToGlobal(pos))
@@ -475,33 +513,42 @@ class MultiBalanceApp(QMainWindow):
         if not isinstance(widget, BalanceTab):
             return
         tab = widget
-        idx = self.tabs.currentIndex()
         from PyQt6.QtWidgets import QInputDialog
 
         new_name, ok = QInputDialog.getText(self, "Rename Tab", "New Name:", text=tab.tab_name)
-        if ok and new_name and new_name != tab.tab_name:
-            if new_name in [t.tab_name for t in self.tab_objects]:
-                return
-            old_name = tab.tab_name
-            tab.tab_name = new_name
-            self.tabs.setTabText(idx, new_name)
-            tab.ax_mass.set_title(f"{new_name} - Live Weight Data")
-            tab.canvas.draw_idle()
+        if ok:
+            self.rename_tab_to(tab, new_name)
 
-            old_backup = tab.backup_path
-            tab.setup_backup_path()
-            if os.path.exists(old_backup):
-                try:
-                    os.rename(old_backup, tab.backup_path)
-                except OSError:
-                    log.warning("Couldn't rename backup %s to %s", old_backup, tab.backup_path, exc_info=True)
+    def rename_tab_to(self, tab, new_name):
+        """Rename a balance tab (its backup file and saved settings follow). Returns why it can't
+        be done, or "" when it was renamed (or the name didn't change)."""
+        new_name = (new_name or "").strip()
+        if not new_name or new_name == tab.tab_name:
+            return "" if new_name else "Type a name."
+        if new_name in [t.tab_name for t in self.tab_objects]:
+            return f"There is already a tab called {new_name!r}."
+        idx = self.tabs.indexOf(tab)
+        old_name = tab.tab_name
+        tab.tab_name = new_name
+        self.tabs.setTabText(idx, new_name)
+        tab.ax_mass.set_title(f"{new_name} - Live Weight Data")
+        tab.canvas.draw_idle()
 
-            if old_name in self.config.get("known_balances", {}):
-                port_here = self.port_here(old_name)
-                self.config["known_balances"][new_name] = self.config["known_balances"].pop(old_name)
-                self.save_config()
-                if port_here:
-                    self.remember_port_here(new_name, port_here)
+        old_backup = tab.backup_path
+        tab.setup_backup_path()
+        if os.path.exists(old_backup):
+            try:
+                os.rename(old_backup, tab.backup_path)
+            except OSError:
+                log.warning("Couldn't rename backup %s to %s", old_backup, tab.backup_path, exc_info=True)
+
+        if old_name in self.config.get("known_balances", {}):
+            port_here = self.port_here(old_name)
+            self.config["known_balances"][new_name] = self.config["known_balances"].pop(old_name)
+            self.save_config()
+            if port_here:
+                self.remember_port_here(new_name, port_here)
+        return ""
 
     def close_tab(self, tab):
         idx = self.tabs.indexOf(tab)
@@ -522,6 +569,8 @@ class MultiBalanceApp(QMainWindow):
         if not self._ok_to_close():
             event.ignore()
             return
+        self.remote_view.close()
+        self.remote_host.close()
         self.remember_window_state()
         for tab in self.tab_objects:
             if hasattr(tab, "save_tab_settings"):

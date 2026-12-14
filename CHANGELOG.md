@@ -4,6 +4,39 @@ All notable changes to Balance Streamer. Versions follow [Semantic Versioning](h
 new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1.0.0 → 1.0.1).
 A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 
+## [2.2.0] - 2026-12-14
+
+### Added
+- **Sharing**: show another computer's balance tabs in this window, and press their buttons there.
+  On the computer with the balances, Settings → **Sharing** sets who may watch (or watch and
+  control) and pairs a computer with a 6-digit code; it listens on its Tailscale address only
+  (port 8652). On the other computer, the **Computer** box beside + New Tab picks it: its tabs
+  take the place of this computer's own, with the live readings, the chart and every button.
+  Record, Tare, Save to Excel, Quick Save, Save Graph PNG, Clear Data, Connect, Disconnect,
+  Rename, Save Tab Configuration and Close Tab act there, and so do + New Tab and Load Tab
+  Configuration. Files are saved on that computer, in its data folder. Settings → Sharing lists
+  what other computers did, and the status bar shows who is watching. Sharing's settings and
+  pairings stay on each computer (not in the shared config.json).
+
+- **Pick which metadata tokens go in the Excel file**: each token in Saving → Metadata has a tick;
+  only ticked ones are written in the Documentation sheet. Kept per tab and in saved tab
+  configurations.
+
+### Changed
+- **The Saving section is laid out again**: File (the folder on one line with Browse, the file name
+  template with an **Insert** menu of tokens, and the name the next file gets), Metadata (tick,
+  name, value; + Add Token to This Tab) and Auto-Save.
+- A token that is empty no longer leaves a double space in the file name.
+- The buttons table in the README matches the 2.1 buttons.
+
+### Fixed
+- **The mass showed "T" instead of "g"** with a Lachoi balance (and its chart's axis said
+  "Weight (T)"): a Lachoi starts each line with a model letter, which was taken for the unit.
+  The unit is now the word right after the number. A reading with a space between its minus sign
+  and its digits also lost the sign.
+- A token removed in Settings → Global Settings stayed on every tab as that tab's own token, and
+  (De)Sorption came back by itself each time Settings opened.
+
 ## [2.1.0] - 2026-12-13
 
 ### Changed
@@ -303,7 +336,8 @@ version number, tests and a proper README.
 Earlier versions were co-developed with Google Gemini in Antigravity; development continues with
 Claude (Anthropic).
 
-[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.1...v2.0.0
 [1.8.1]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.0...v1.8.1

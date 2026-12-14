@@ -48,3 +48,8 @@ CLAUDE.local.md
 local_state.json
 window_state.json
 startup-error.log
+
+# --- Remote: kept on this computer only (pairing tokens) ---
+remote_settings.json
+paired_computers.json
+remote_credentials.json

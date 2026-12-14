@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QStackedWidget,
     QTabWidget,
     QTextBrowser,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -55,8 +54,7 @@ class GlobalSavingSettingsWidget(QWidget):
         gb_folder = CollapsibleBox("Global Default Save Folder")
         l_folder = QVBoxLayout()
         gb_folder.setLayout(l_folder)
-        self.ent_folder = QTextEdit(self.config.get("global_default_save_folder", "Data"))
-        self.ent_folder.setFixedHeight(45)
+        self.ent_folder = QLineEdit(self.config.get("global_default_save_folder", "Data"))
         btn_browse = QPushButton("Browse")
         btn_browse.clicked.connect(self.browse_folder)
         l_folder.addWidget(self.ent_folder)
@@ -111,13 +109,9 @@ class GlobalSavingSettingsWidget(QWidget):
             ],
         )
 
-        existing_names = [t.get("name") for t in global_tokens if t.get("name")]
-        if "Column Name" in existing_names:
-            for t in global_tokens:
-                if t.get("name") == "Column Name":
-                    t["name"] = "Column #/Name"
-        if "(De)Sorption" not in existing_names:
-            global_tokens.append({"name": "(De)Sorption", "value": ""})
+        for t in global_tokens:  # renamed in 1.x
+            if t.get("name") == "Column Name":
+                t["name"] = "Column #/Name"
 
         for t in global_tokens:
             self.add_token_row(t.get("name", ""), t.get("value", ""))
@@ -138,7 +132,7 @@ class GlobalSavingSettingsWidget(QWidget):
         btn_ok.clicked.connect(self.apply_settings)
 
     def apply_settings(self):
-        self.config["global_default_save_folder"] = self.ent_folder.toPlainText().replace("\n", "").strip()
+        self.config["global_default_save_folder"] = self.ent_folder.text().strip()
         self.config["global_filename_template"] = self.ent_template.text()
         self.config["global_tokens"] = self.get_tokens()
         if hasattr(self.parent(), "app_ref"):
@@ -148,11 +142,9 @@ class GlobalSavingSettingsWidget(QWidget):
                     tab.refresh_tokens()
 
     def browse_folder(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "Select Save Folder", self.ent_folder.toPlainText().replace("\n", "").strip()
-        )
+        folder = QFileDialog.getExistingDirectory(self, "Select Save Folder", self.ent_folder.text().strip())
         if folder:
-            self.ent_folder.setPlainText(folder)
+            self.ent_folder.setText(folder)
 
     def add_token_row(self, name, value):
         row_widget = QWidget()
@@ -341,6 +333,14 @@ class SettingsTab(QWidget):
 
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
+
+    def add_page(self, title, widget):
+        """Add a page to the sidebar, above Help & About (which stays last)."""
+        row = max(0, self.sidebar.count() - 1)
+        self.sidebar.insertItem(row, title)
+        self.stack.insertWidget(row, widget)
+        if self.sidebar.currentRow() >= row:
+            self.stack.setCurrentIndex(self.sidebar.currentRow())
 
     def _data_folder_box(self):
         """Where exports, backups and logs go, and how to share them with Syncthing (paths.py)."""

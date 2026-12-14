@@ -71,7 +71,7 @@ class TabConfigMixin:
             "auto_stop_min": self.ent_auto_stop_min.text(),
             "auto_stop_thresh": self.ent_auto_stop_thresh.text(),
             "experiment_notes": self.txt_notes.toPlainText(),
-            "save_folder": self.ent_save_folder.toPlainText().replace("\n", "").strip(),
+            "save_folder": self.ent_save_folder.text().strip(),
             "use_global_template": self.chk_use_global_template.isChecked(),
             "save_template": self.ent_save_template.text(),
             "autosave_mode": self.combo_autosave.currentText(),
@@ -91,7 +91,30 @@ class TabConfigMixin:
                 kb[self.tab_name]["settings"][key] = old[key]
 
         if hasattr(self, "token_inputs"):
-            kb[self.tab_name]["settings"]["tab_tokens"] = {k: v.text() for k, v in self.token_inputs.items()}
+            kb[self.tab_name]["settings"].update(self.token_settings())
+
+    def token_settings(self):
+        """This tab's metadata for config.json: the values, which are ticked (written in the Excel
+        file), and which tokens are the tab's own (the others come from Settings → Global Settings)."""
+        return {
+            "tab_tokens": {k: v.text() for k, v in self.token_inputs.items()},
+            "tab_tokens_saved": {k: c.isChecked() for k, c in self.token_saved.items()},
+            "tab_own_tokens": sorted(self._own_tokens),
+        }
+
+    def load_token_settings(self, settings):
+        """The opposite of ``token_settings``. Settings from before 2.2 don't say which tokens are
+        the tab's own, so every one that isn't global is kept as the tab's own."""
+        own = settings.get("tab_own_tokens")
+        saved = settings.get("tab_tokens_saved")
+        saved = saved if isinstance(saved, dict) else {}
+        for name, val in settings["tab_tokens"].items():
+            if name in self.token_inputs:
+                self.token_inputs[name].setText(val)
+                if name in saved:
+                    self.token_saved[name].setChecked(bool(saved[name]))
+            elif not isinstance(own, list) or name in own:
+                self.add_custom_token_ui(name, val, bool(saved.get(name, True)))
 
     def load_tab_settings(self):
         if not self.app:
@@ -131,7 +154,7 @@ class TabConfigMixin:
             if "experiment_notes" in settings:
                 self.txt_notes.setText(settings["experiment_notes"])
             if "save_folder" in settings:
-                self.ent_save_folder.setPlainText(settings["save_folder"])
+                self.ent_save_folder.setText(settings["save_folder"])
 
             if "xmin" in settings:
                 self.ent_xmin.setText(settings["xmin"])
@@ -164,13 +187,9 @@ class TabConfigMixin:
                         self.table.setColumnWidth(i, w)
 
             if "tab_tokens" in settings and hasattr(self, "token_inputs"):
-                for name, val in settings["tab_tokens"].items():
-                    if name in self.token_inputs:
-                        self.token_inputs[name].setText(val)
-                    else:
-                        self.add_custom_token_ui(name, val)
+                self.load_token_settings(settings)
 
-    def save_tab_config(self):
+    def save_tab_config(self, quiet=False):
         settings_dict = {
             "interval": self.ent_interval.text(),
             "savgol_win": self.ent_savgol_win.text(),
@@ -186,7 +205,7 @@ class TabConfigMixin:
             "auto_stop_min": self.ent_auto_stop_min.text(),
             "auto_stop_thresh": self.ent_auto_stop_thresh.text(),
             "experiment_notes": self.txt_notes.toPlainText(),
-            "save_folder": self.ent_save_folder.toPlainText().replace("\n", "").strip(),
+            "save_folder": self.ent_save_folder.text().strip(),
             "use_global_template": self.chk_use_global_template.isChecked(),
             "save_template": self.ent_save_template.text(),
             "autosave_mode": self.combo_autosave.currentText(),
@@ -201,7 +220,7 @@ class TabConfigMixin:
         }
 
         if hasattr(self, "token_inputs"):
-            settings_dict["tab_tokens"] = {k: v.text() for k, v in self.token_inputs.items()}
+            settings_dict.update(self.token_settings())
 
         cfg = {
             "name": self.tab_name,
@@ -221,7 +240,8 @@ class TabConfigMixin:
             saved.append(cfg)
 
         self.app.save_config()
-        QMessageBox.information(self, "Success", "Tab Configuration Saved.")
+        if not quiet:
+            QMessageBox.information(self, "Success", "Tab Configuration Saved.")
 
     def load_tab_config_dialog(self):
         saved_tabs = self.app.config.get("saved_tabs", [])
@@ -267,40 +287,7 @@ class TabConfigMixin:
         def do_load():
             idx = bg.checkedId()
             if idx >= 0:
-                cfg = saved_tabs[idx]
-                cfg_name = cfg.get("name", "New Tab")
-                brand = cfg.get("brand", "")
-                port = cfg.get("port", "")
-                settings = cfg.get("settings", {})
-
-                kb = self.app.config.setdefault("known_balances", {})
-                kb[cfg_name] = {"brand": brand, "port": port, "settings": settings, "unsaved": False}
-
-                from .balance_tab import BalanceTab  # here to avoid a circular import
-
-                current_tab = self.app.tabs.currentWidget() if self.app else None
-                is_unused = False
-                if isinstance(current_tab, BalanceTab):
-                    is_unused = (
-                        (not current_tab.times_sec)
-                        and (not current_tab.recording)
-                        and (not current_tab.serial_thread)
-                    )
-
-                if is_unused:
-                    current_tab.tab_name = cfg_name
-                    idx_tab = self.app.tabs.indexOf(current_tab)
-                    if idx_tab >= 0:
-                        self.app.tabs.setTabText(idx_tab, cfg_name)
-                    current_tab.combo_brand.setCurrentText(brand)
-                    if port:
-                        current_tab.combo_com.setCurrentText(port)
-                    current_tab.load_tab_settings()
-                    current_tab.setup_backup_path()
-                    current_tab.ax_mass.set_title(f"{cfg_name} - Live Weight Data")
-                    current_tab.canvas.draw_idle()
-                else:
-                    self.app.add_tab_with_settings(cfg_name, brand, port)
+                load_saved_config(self.app, saved_tabs[idx])
             dialog.accept()
 
         def do_delete():
@@ -315,3 +302,37 @@ class TabConfigMixin:
         btn_delete.clicked.connect(do_delete)
         btn_cancel.clicked.connect(dialog.reject)
         dialog.exec()
+
+
+def load_saved_config(app, cfg, reuse_current=True):
+    """Open a saved tab configuration: in the current tab if it is still empty (and
+    ``reuse_current``), otherwise as a new tab."""
+    cfg_name = cfg.get("name", "New Tab")
+    brand = cfg.get("brand", "")
+    port = cfg.get("port", "")
+    settings = cfg.get("settings", {})
+
+    kb = app.config.setdefault("known_balances", {})
+    kb[cfg_name] = {"brand": brand, "port": port, "settings": settings, "unsaved": False}
+
+    from .balance_tab import BalanceTab  # here to avoid a circular import
+
+    current_tab = app.tabs.currentWidget() if reuse_current else None
+    is_unused = isinstance(current_tab, BalanceTab) and (
+        (not current_tab.times_sec) and (not current_tab.recording) and (not current_tab.serial_thread)
+    )
+    if is_unused:
+        current_tab.tab_name = cfg_name
+        idx_tab = app.tabs.indexOf(current_tab)
+        if idx_tab >= 0:
+            app.tabs.setTabText(idx_tab, cfg_name)
+        current_tab.combo_brand.setCurrentText(brand)
+        if port:
+            current_tab.combo_com.setCurrentText(port)
+        current_tab.load_tab_settings()
+        current_tab.setup_backup_path()
+        current_tab.ax_mass.set_title(f"{cfg_name} - Live Weight Data")
+        current_tab.canvas.draw_idle()
+        return current_tab
+    app.add_tab_with_settings(cfg_name, brand, port)
+    return app.tab_objects[-1]

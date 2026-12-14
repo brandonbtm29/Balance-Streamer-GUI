@@ -1,6 +1,7 @@
 """Small reusable widgets: collapsible boxes, section groups, a row that wraps, and the section-order editor."""
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFontMetrics, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -15,6 +16,25 @@ from PyQt6.QtWidgets import (
 )
 
 from .sections import SECTION_KEYS, section_order, section_title
+
+
+def readout(layout, caption, widest):
+    """A caption over a bold value, added to ``layout``, kept as wide as ``widest`` so the row
+    doesn't shift as the value changes. Returns the value label."""
+    box = QVBoxLayout()
+    box.setSpacing(0)
+    label = QLabel(caption)
+    label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+    value = QLabel("—")
+    font = value.font()
+    font.setBold(True)
+    font.setPointSizeF(font.pointSizeF() * 1.35)
+    value.setFont(font)
+    value.setMinimumWidth(QFontMetrics(font).horizontalAdvance(widest))
+    box.addWidget(label)
+    box.addWidget(value)
+    layout.addLayout(box)
+    return value
 
 
 class WrapRow(QFrame):

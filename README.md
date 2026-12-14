@@ -46,6 +46,9 @@ the run is still going. It was built for column experiments in a polymer enginee
   Analysis, Saving): click one to open it beside the chart, click it again to give the chart the
   whole width. Settings → Section Order sets their order.
 - **Tare** above the chart; **pump calibration** in the Record section and **linear fit** in Analysis.
+- **Sharing**: from your laptop or another PC, show the lab computer's balance tabs in your own
+  Balance Streamer and press their buttons (Record, Save to Excel, + New Tab...), over Tailscale.
+  See [Sharing](#sharing-the-lab-computers-tabs-from-another-computer).
 - **Dark or light theme**, and panels you can collapse and reorder.
 - **Always know your version**: the bottom-right corner shows the version. When a newer release is
   out it turns orange ("out of date") with an **Update to …** link.
@@ -153,24 +156,55 @@ Version 1.0.0 has no update button: update it once by running `git pull` in the 
    itself, except where the balance's own cable is now (cable memory). Two tabs can't use the same
    port. Not sure of the brand? Choose the port and press **Detect**.
 3. Press **▶ Record** above the chart to start recording, and **⏹ Stop** to stop.
-4. Press the Excel button to save, or set up **Auto-Save Settings** so it saves for you.
+4. Press **📊 Save to Excel** to save, or set up **Auto-Save** so it saves for you. The **Saving**
+   section sets the folder and the file name: a template of fixed words and tokens such as
+   `<Start Date> <Start Time> Flow rate <Run> C<Column> <Material>`, with the next file's name
+   shown under it. Its **Metadata** rows hold each token's value for this tab; ticked ones are also
+   written in the Excel file's Documentation sheet. Tokens for every tab are set in Settings →
+   Global Settings, and **+ Add Token to This Tab** adds one for this tab only.
 5. Add a tab for each extra balance with **+ New Tab** at the right of the tab bar (or **Add Tab**
    in the Connect section). **Save Tab Configuration** keeps a tab's brand, port and settings;
    **Load Tab Configuration**, next to + New Tab, opens one again, even after you closed it.
    Tabs and saved configurations are kept in `config.json` in the settings folder, so computers that
    share it see the same ones; each computer keeps its own port for each balance.
 
-The buttons across the top of each balance tab, left to right (hover over one to see its name):
+The buttons above the chart, left to right:
 
 | Button | What it does |
 |---|---|
-| Start / Stop Recording | Start or stop logging readings |
-| Clear Data | Clear the readings in this tab and start a new run (asks first if they aren't saved to Excel) |
-| Save to Excel | Save the run to Excel (asks where) |
-| Quick Save | Overwrite the last saved file without asking |
-| Tare Balance | Send a tare command (`T`) to the balance |
-| Save Graph PNG | Save the chart as an image |
-| Recover Session | Restore a run from the backup files |
+| ▶ Record / ⏹ Stop | Start or stop logging readings (▶ Resume carries on a stopped run) |
+| ⚖ Tare | Send a tare command (`T`) to the balance |
+| 📊 Save to Excel | Save the run to Excel (asks where) |
+| ⚡ Quick Save | Overwrite the last saved file without asking |
+| 🖼 Save Graph PNG | Save the chart as an image |
+| ↺ Recover Session | Restore a run from the backup files |
+| 🗑 Clear Data | Clear the readings in this tab and start a new run (asks first if they aren't saved to Excel) |
+
+## Sharing: the lab computer's tabs from another computer
+
+The computer cabled to the balances keeps running Balance Streamer as usual. Your other computers
+(a laptop, an office PC) can show its balance tabs in their own copy of the app and, if you allow
+it, press their buttons. That computer then does it, exactly as if someone pressed the button there,
+so only one app ever talks to a balance. Both computers need [Tailscale](https://tailscale.com).
+
+1. **On the lab computer**: Settings → **Sharing** → Access: **Other computers can watch**, or
+   **…watch and control**. It listens on its Tailscale address only (port 8652). Press **Pair a
+   computer...**: it shows a 6-digit code for 10 minutes. (On Windows, allow the app through the
+   firewall the first time.)
+2. **On the other computer**: in the **Computer** box beside + New Tab, choose **Pair another
+   computer...**, type the lab computer's Tailscale name (e.g. `continuous-column`) and the code.
+   Pairing is once per computer; **Unpair** on the lab computer takes it back.
+3. Pick the lab computer in the **Computer** box: its tabs take the place of this computer's own
+   (which keep running), with the live readings, the chart and the buttons. **+ New Tab** and
+   **Load Tab Configuration** add tabs there. Each tab's Connection and This tab panels connect a
+   balance, rename, save its configuration or close it. Stop, Clear Data, Disconnect and Close Tab
+   ask "Are you sure?" first. Pick **This computer** to go back.
+
+**Save to Excel** and **Save Graph PNG** save on the lab computer, in its data folder under the
+usual file name (never over another file); with the data folder in Syncthing they show up on your
+other computers by themselves. The Record, Chart, Analysis and Saving settings, Detect and Recover
+Session are changed on the lab computer itself. Settings → Sharing there lists what other computers
+did, and its status bar shows who is watching. See [SECURITY.md](SECURITY.md) for how pairing works.
 
 ## Where files go
 

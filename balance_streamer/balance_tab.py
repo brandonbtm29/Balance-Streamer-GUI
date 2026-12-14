@@ -5,13 +5,14 @@ import datetime
 import logging
 import math
 import os
+import secrets
 import threading
 import time
 
 import matplotlib
 import serial
 from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QFontMetrics, QPalette
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -25,6 +26,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QProgressDialog,
     QPushButton,
@@ -62,9 +64,12 @@ from .sections import (
 from .serial_worker import SerialWorker, available_ports
 from .tab_config import TabConfigMixin
 from .update_panel import _Task
-from .widgets import SectionGroup, WrapRow
+from .widgets import SectionGroup, WrapRow, readout
 
 log = logging.getLogger(__name__)
+
+
+PILL_STYLE = "background: {}; color: white; font-weight: bold; border-radius: 10px; padding: 3px 10px;"
 
 
 class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget):
@@ -74,9 +79,11 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         super().__init__(parent)
         self.app = app
         self.tab_name = tab_name
+        self.remote_id = secrets.token_hex(4)  # names this tab to other computers (Settings > Remote)
         self.serial_thread = None
         self.current_section = None  # the section whose panel is open (sections.py)
         self._state_text = None  # what the status pill says now
+        self._state_colour = "#5f6368"
         self._last_value = None  # the latest reading, shown in the run strip even when not recording
         self._last_unit = "g"
         self._detect_task = None  # Detect running in the background (detect.py)
@@ -329,80 +336,98 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         l_ana.addWidget(self.btn_apply_fit)
         pages["analysis"].addWidget(gb_ana)
 
-        # --- Saving ---
-        gb_save = SectionGroup("Auto-Save")
-        l_save = QVBoxLayout()
-        gb_save.setLayout(l_save)
-
-        l_save.addWidget(QLabel("Save Folder Path:"))
-        folder_layout = QVBoxLayout()
+        # --- Saving: the file (folder, name), its metadata tokens, Auto-Save ---
+        gb_file = SectionGroup("File")
+        l_file = QVBoxLayout()
+        gb_file.setLayout(l_file)
+        l_file.addWidget(QLabel("Folder (in the data folder unless it's a full path):"))
+        folder_row = QHBoxLayout()
         default_folder = self.app.config.get("global_default_save_folder", "Data") if self.app else "Data"
-        self.ent_save_folder = QTextEdit(default_folder)
-        self.ent_save_folder.setFixedHeight(45)
-        btn_browse = QPushButton("Browse")
-        btn_browse.setMinimumHeight(35)
+        self.ent_save_folder = QLineEdit(default_folder)
+        folder_row.addWidget(self.ent_save_folder, 1)
+        btn_browse = QPushButton("Browse...")
         btn_browse.clicked.connect(self.browse_save_folder)
-        folder_layout.addWidget(self.ent_save_folder)
-        folder_layout.addWidget(btn_browse)
-        l_save.addLayout(folder_layout)
+        folder_row.addWidget(btn_browse)
+        l_file.addLayout(folder_row)
 
-        l_save.addSpacing(10)
-
-        # Template
-        self.chk_use_global_template = QCheckBox("Use Global Filename Template")
+        l_file.addWidget(QLabel("File name:"))
+        self.chk_use_global_template = QCheckBox("Use the global template (Settings → Global Settings)")
         self.chk_use_global_template.setChecked(True)
         self.chk_use_global_template.stateChanged.connect(self.toggle_template_source)
-        l_save.addWidget(self.chk_use_global_template)
-
-        temp_layout = QHBoxLayout()
-        temp_layout.addWidget(QLabel("Tab Template:"))
+        l_file.addWidget(self.chk_use_global_template)
+        name_row = QHBoxLayout()
         self.ent_save_template = QLineEdit()
         if self.app:
             self.ent_save_template.setText(
                 self.app.config.get("global_filename_template", "<Tab Name>_<Date>_<Time>")
             )
         self.ent_save_template.setEnabled(False)
-        temp_layout.addWidget(self.ent_save_template)
-        l_save.addLayout(temp_layout)
+        name_row.addWidget(self.ent_save_template, 1)
+        self.btn_insert_token = QToolButton()
+        self.btn_insert_token.setText("Insert")
+        self.btn_insert_token.setToolTip(
+            "Put a token in the file name at the cursor: it becomes the token's value."
+        )
+        self.btn_insert_token.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.insert_token_menu = QMenu(self.btn_insert_token)
+        self.btn_insert_token.setMenu(self.insert_token_menu)
+        self.btn_insert_token.setEnabled(False)  # on with the tab's own template
+        name_row.addWidget(self.btn_insert_token)
+        l_file.addLayout(name_row)
+        self.lbl_file_preview = QLabel("")
+        self.lbl_file_preview.setWordWrap(True)
+        self.lbl_file_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_file_preview.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        l_file.addWidget(self.lbl_file_preview)
+        pages["saving"].addWidget(gb_file)
 
-        self.local_token_grid = QGridLayout()
-        self.refresh_local_token_buttons()
-        l_save.addLayout(self.local_token_grid)
+        self.gb_tokens = SectionGroup("Metadata")
+        self.tokens_outer_layout = QVBoxLayout()
+        self.gb_tokens.setLayout(self.tokens_outer_layout)
+        hint = QLabel(
+            "Ticked tokens are written in the Excel file (Documentation sheet). Any token can also go "
+            "in the file name (Insert)."
+        )
+        hint.setWordWrap(True)
+        hint.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        self.tokens_outer_layout.addWidget(hint)
+        self.l_tokens = QGridLayout()
+        self.l_tokens.setHorizontalSpacing(6)
+        self.l_tokens.setColumnStretch(2, 1)
+        self.tokens_outer_layout.addLayout(self.l_tokens)
+        self.btn_add_tab_token = QPushButton("+ Add Token to This Tab")
+        self.btn_add_tab_token.setToolTip(
+            "A token only this tab has. Tokens for every tab: Settings → Global Settings."
+        )
+        self.btn_add_tab_token.clicked.connect(self.request_add_custom_token)
+        self.tokens_outer_layout.addWidget(self.btn_add_tab_token)
+        self.token_inputs = {}  # name -> its value box
+        self.token_saved = {}  # name -> its "write in the Excel file" box
+        self._own_tokens = set()  # names only this tab has (the rest are Settings → Global Settings')
+        pages["saving"].addWidget(self.gb_tokens)
 
-        l_save.addSpacing(10)
-
+        gb_save = SectionGroup("Auto-Save")
+        l_save = QVBoxLayout()
+        gb_save.setLayout(l_save)
         mode_layout = QFormLayout()
         mode_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.combo_autosave = QComboBox()
         self.combo_autosave.addItems(["Off", "On Auto-Stop", "Every X Minutes"])
-        mode_layout.addRow("Auto-Save Mode:", self.combo_autosave)
-
+        mode_layout.addRow("Auto-Save:", self.combo_autosave)
         self.ent_autosave_min = QLineEdit("5.0")
-        mode_layout.addRow("Auto-Save Interval (min):", self.ent_autosave_min)
+        mode_layout.addRow("Every (min):", self.ent_autosave_min)
         l_save.addLayout(mode_layout)
-
-        self.chk_save_on_pause = QCheckBox("Save Data Automatically on Pause")
+        self.chk_save_on_pause = QCheckBox("Save when recording stops")
         self.chk_save_on_pause.setChecked(False)
         l_save.addWidget(self.chk_save_on_pause)
-
         self.combo_autosave.currentIndexChanged.connect(self.toggle_autosave_interval)
         self.toggle_autosave_interval()
         pages["saving"].addWidget(gb_save)
 
-        self.gb_tokens = SectionGroup("Metadata Tokens")
-        self.tokens_outer_layout = QVBoxLayout()
-        self.gb_tokens.setLayout(self.tokens_outer_layout)
-        self.l_tokens = QFormLayout()
-        self.l_tokens.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.tokens_outer_layout.addLayout(self.l_tokens)
-
-        self.btn_add_tab_token = QPushButton("+ Add Custom Token")
-        self.btn_add_tab_token.clicked.connect(self.request_add_custom_token)
-        self.tokens_outer_layout.addWidget(self.btn_add_tab_token)
-
-        self.token_inputs = {}
-        pages["saving"].addWidget(self.gb_tokens)
         self.refresh_tokens()
+        self.ent_save_folder.textChanged.connect(self.update_file_preview)
+        self.ent_save_template.textChanged.connect(self.update_file_preview)
+        self.chk_use_global_template.stateChanged.connect(self.update_file_preview)
 
         # --- Notes ---
         gb_notes = SectionGroup("Experiment notes")
@@ -510,9 +535,9 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         info.setSpacing(20)
         self.lbl_state = QLabel()
         info.addWidget(self.lbl_state)
-        self.lbl_mass_value = self._readout(info, "Mass", "-00000.000 mg")
-        self.lbl_flow_value = self._readout(info, "Flow", "-0000.0000 g/min")
-        self.lbl_elapsed_value = self._readout(info, "Elapsed", "000:00:00")
+        self.lbl_mass_value = readout(info, "Mass", "-00000.000 mg")
+        self.lbl_flow_value = readout(info, "Flow", "-0000.0000 g/min")
+        self.lbl_elapsed_value = readout(info, "Elapsed", "000:00:00")
 
         self.run_buttons = QWidget()
         actions = QHBoxLayout(self.run_buttons)
@@ -550,31 +575,18 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.update_button_text()
         self._update_run_strip()
 
-    def _readout(self, layout, caption, widest):
-        """A caption over a bold value, kept as wide as ``widest`` so the row doesn't shift as it changes."""
-        box = QVBoxLayout()
-        box.setSpacing(0)
-        label = QLabel(caption)
-        label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
-        value = QLabel("—")
-        font = value.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.35)
-        value.setFont(font)
-        value.setMinimumWidth(QFontMetrics(font).horizontalAdvance(widest))
-        box.addWidget(label)
-        box.addWidget(value)
-        layout.addLayout(box)
-        return value
+    def is_connected(self):
+        """True while this tab's serial thread runs."""
+        is_running = getattr(self.serial_thread, "isRunning", None)
+        try:
+            return bool(is_running and is_running())
+        except RuntimeError:  # the thread object is already gone
+            return False
 
     def _update_run_strip(self):
         """The status pill and the live readings above the chart (also called by the 2 Hz timer)."""
         worker = self.serial_thread
-        is_running = getattr(worker, "isRunning", None)
-        try:
-            connected = bool(is_running and is_running())
-        except RuntimeError:  # the thread object is already gone
-            connected = False
+        connected = self.is_connected()
         if connected:
             where = f"{getattr(worker, 'port', '')} · {self.combo_brand.currentText()}"
             text, colour = (
@@ -587,11 +599,9 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         else:
             text, colour = "● Not connected", "#5f6368"
         if text != self._state_text:
-            self._state_text = text
+            self._state_text, self._state_colour = text, colour
             self.lbl_state.setText(text)
-            self.lbl_state.setStyleSheet(
-                f"background: {colour}; color: white; font-weight: bold; border-radius: 10px; padding: 3px 10px;"
-            )
+            self.lbl_state.setStyleSheet(PILL_STYLE.format(colour))
 
         value = self._last_value
         unit = self._last_unit or "g"
@@ -672,97 +682,106 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             width = 320 if total > 900 else self.panel.minimumWidth()
             self.splitter.setSizes([width, max(total - width, 1)])
 
+    def token_names(self):
+        """Every token this tab knows: the built-in ones, the global ones, then this tab's own."""
+        names = ["Tab Name", "Date", "Time", "Start Date", "Start Time"]
+        for t in self.app.config.get("global_tokens", []) if self.app else []:
+            name = t.get("name", "").strip()
+            if name and name not in names:
+                names.append(name)
+        for name in self.token_inputs:
+            if name not in names:
+                names.append(name)
+        return names
+
     def refresh_local_token_buttons(self):
-        while self.local_token_grid.count():
-            item = self.local_token_grid.takeAt(0)
-            w = item.widget()
-            if w:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
-        base_tokens = ["Tab Name", "Date", "Time", "Start Date", "Start Time"]
-        all_tokens = base_tokens.copy()
-
-        global_tokens = self.app.config.get("global_tokens", []) if self.app else []
-        for t in global_tokens:
-            n = t.get("name")
-            if n and n not in all_tokens:
-                all_tokens.append(n)
-
-        for name in getattr(self, "token_inputs", {}):
-            if name not in all_tokens:
-                all_tokens.append(name)
-
-        row = 0
-        col = 0
-        for tok in all_tokens:
-            btn = QPushButton(f"<{tok}>")
-            btn.clicked.connect(lambda checked, t=tok: self.ent_save_template.insert(f"<{t}>"))
-            self.local_token_grid.addWidget(btn, row, col)
-            col += 1
-            if col > 3:
-                col = 0
-                row += 1
+        """The Insert menu beside the file name."""
+        self.insert_token_menu.clear()
+        for tok in self.token_names():
+            self.insert_token_menu.addAction(
+                f"<{tok}>", lambda t=tok: self.ent_save_template.insert(f"<{t}>")
+            )
 
     def refresh_tokens(self):
-        old_values = {k: v.text() for k, v in getattr(self, "token_inputs", {}).items()}
+        """Rebuild the Metadata rows: the global tokens (Settings → Global Settings), then this tab's
+        own. Values and ticks typed here are kept."""
+        old_values = {k: v.text() for k, v in self.token_inputs.items()}
+        old_saved = {k: c.isChecked() for k, c in self.token_saved.items()}
+        while self.l_tokens.count():
+            widget = self.l_tokens.takeAt(0).widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        self.token_inputs, self.token_saved = {}, {}
 
-        while self.l_tokens.rowCount() > 0:
-            self.l_tokens.removeRow(0)
-
-        self.token_inputs = {}
-
-        global_tokens = self.app.config.get("global_tokens", []) if self.app else []
         global_names = []
-        for t in global_tokens:
+        for t in self.app.config.get("global_tokens", []) if self.app else []:
             name = t.get("name", "").strip()
-            if name:
+            if name and name not in global_names:
                 global_names.append(name)
-                ent = QLineEdit()
-                if name in old_values:
-                    ent.setText(old_values[name])
-                else:
-                    ent.setText(t.get("value", ""))
-                self.l_tokens.addRow(name + ":", ent)
-                self.token_inputs[name] = ent
+                self._add_token_row(name, old_values.get(name, t.get("value", "")), old_saved.get(name, True))
+        for name, value in old_values.items():
+            if name not in global_names and name in self._own_tokens:  # a removed global token goes
+                self._add_token_row(name, value, old_saved.get(name, True), own=True)
+        self._own_tokens &= set(self.token_inputs)
+        self.refresh_local_token_buttons()
+        self.update_file_preview()
 
-        for name, val in old_values.items():
-            if name not in global_names:
-                self.add_custom_token_ui(name, val)
-
-        if hasattr(self, "refresh_local_token_buttons"):
-            self.refresh_local_token_buttons()
+    def _add_token_row(self, name, value, saved=True, own=False):
+        row = self.l_tokens.rowCount()
+        chk = QCheckBox()
+        chk.setChecked(saved)
+        chk.setToolTip(f"Write {name} in the Excel file (Documentation sheet)")
+        ent = QLineEdit(value)
+        ent.textChanged.connect(self.update_file_preview)
+        self.l_tokens.addWidget(chk, row, 0)
+        self.l_tokens.addWidget(QLabel(name), row, 1)
+        self.l_tokens.addWidget(ent, row, 2)
+        if own:
+            self._own_tokens.add(name)
+            btn = QToolButton()
+            btn.setText("✕")
+            btn.setToolTip(f"Remove {name} from this tab")
+            btn.clicked.connect(lambda _=False, n=name: self.remove_custom_token(n))
+            self.l_tokens.addWidget(btn, row, 3)
+        self.token_inputs[name] = ent
+        self.token_saved[name] = chk
 
     def request_add_custom_token(self):
         from PyQt6.QtWidgets import QInputDialog
 
-        name, ok = QInputDialog.getText(self, "Add Custom Token", "Token Name:")
+        name, ok = QInputDialog.getText(self, "Add Token to This Tab", "Token name:")
         if ok and name.strip():
             name = name.strip()
-            if name in self.token_inputs:
-                QMessageBox.warning(self, "Warning", "Token already exists!")
+            if name in self.token_inputs or name in ("Tab Name", "Date", "Time", "Start Date", "Start Time"):
+                QMessageBox.warning(self, "Add Token", f"There is already a token called {name}.")
                 return
             self.add_custom_token_ui(name, "")
 
-    def add_custom_token_ui(self, name, value):
-        ent = QLineEdit(value)
-        row_layout = QHBoxLayout()
-        row_layout.addWidget(ent)
-        btn_del = QPushButton("-")
-        btn_del.setFixedWidth(20)
-        btn_del.clicked.connect(lambda _, n=name: self.remove_custom_token(n))
-        row_layout.addWidget(btn_del)
-        self.l_tokens.addRow(name + ":", row_layout)
-        self.token_inputs[name] = ent
-
-        if hasattr(self, "refresh_local_token_buttons"):
-            self.refresh_local_token_buttons()
+    def add_custom_token_ui(self, name, value, saved=True):
+        self._add_token_row(name, value, saved, own=True)
+        self.refresh_local_token_buttons()
+        self.update_file_preview()
 
     def remove_custom_token(self, name):
         if name in self.token_inputs:
             self.token_inputs.pop(name)
+            self.token_saved.pop(name, None)
+            self._own_tokens.discard(name)
             self.refresh_tokens()
+
+    def update_file_preview(self, *_):
+        """Saving > File: the name the next Excel file gets."""
+        label = getattr(self, "lbl_file_preview", None)
+        if label is None or not hasattr(self, "chk_use_global_template"):
+            return
+        try:
+            path = self.next_file_path()
+        except Exception:  # a half-typed folder or template: no preview, no error
+            log.debug("No file-name preview for %s", self.tab_name, exc_info=True)
+            path = ""
+        label.setText(f"Next file: {os.path.normpath(path)}" if path else "")
 
     def refresh_com_ports(self):
         previous = self.combo_com.currentText()
@@ -1042,6 +1061,8 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
                 self.unit_set = True
 
     def update_gui_components(self):
+        if self.current_section == "saving":
+            self.update_file_preview()  # <Time> and the like move on
         self._update_run_strip()
         n = len(self.times_sec)
         n_items = self.table.rowCount()
@@ -1319,10 +1340,10 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
     def browse_save_folder(self):
         folder = QFileDialog.getExistingDirectory(
-            self, "Select Save Folder", self.ent_save_folder.toPlainText().replace("\n", "").strip()
+            self, "Select Save Folder", self.ent_save_folder.text().strip()
         )
         if folder:
-            self.ent_save_folder.setPlainText(folder)
+            self.ent_save_folder.setText(folder)
 
     def toggle_autosave_interval(self):
         self.ent_autosave_min.setEnabled(self.combo_autosave.currentText() == "Every X Minutes")
@@ -1330,6 +1351,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
     def toggle_template_source(self):
         use_global = self.chk_use_global_template.isChecked()
         self.ent_save_template.setEnabled(not use_global)
+        self.btn_insert_token.setEnabled(not use_global)
         if use_global and self.app:
             self.ent_save_template.setText(
                 self.app.config.get("global_filename_template", "<Tab Name>_<Date>_<Time>")

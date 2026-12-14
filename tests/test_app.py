@@ -53,7 +53,7 @@ def test_excel_export(tab, tmp_path):
     tab.calculate_flows()
     tab.chk_use_global_template.setChecked(False)
     tab.ent_save_template.setText("<Start Date> <Start Time> test run")
-    tab.ent_save_folder.setPlainText(str(tmp_path))
+    tab.ent_save_folder.setText(str(tmp_path))
 
     tab.save_excel(auto=True)
 

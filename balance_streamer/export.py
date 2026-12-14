@@ -11,6 +11,19 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+DEFAULT_TEMPLATE = "<Tab Name>_<Date>_<Time>"
+
+
+def unique_path(path):
+    """``path``, or ``name (2).ext``, ``name (3).ext``... if a file of that name is already there."""
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{base} ({n}){ext}"):
+        n += 1
+    return f"{base} ({n}){ext}"
+
 
 class ExportMixin:
     """Part of BalanceTab: saving a run: file-name templates, Excel workbooks and chart images."""
@@ -48,31 +61,16 @@ class ExportMixin:
         s = re.sub(r'[<>:"/\\|?*]', "_", s)
         return s
 
-    def save_excel(self, auto=False, quick_save=False):
+    def save_excel(self, auto=False, quick_save=False, remote=False):
+        """Save the readings to an Excel file; returns its path (None if nothing was saved).
+
+        ``remote``: asked by another computer (Settings > Remote): save under the default name
+        (made unique) without a dialog, and raise instead of showing an error box."""
         if not self.times_sec:
             return
 
-        if self.chk_use_global_template.isChecked():
-            template = (
-                self.app.config.get("global_filename_template", "<Tab Name>_<Date>_<Time>")
-                if self.app
-                else "<Tab Name>_<Date>_<Time>"
-            )
-        else:
-            template = self.ent_save_template.text()
-            if not template.strip():
-                template = "<Tab Name>_<Date>_<Time>"
-
-        filename = self.get_resolved_string(template)
-        if not filename.endswith(".xlsx"):
-            filename += ".xlsx"
-
-        save_dir = self.ent_save_folder.toPlainText().replace("\n", "").strip().strip()
-        if not save_dir:
-            save_dir = "Data"
-
-        os.makedirs(save_dir, exist_ok=True)
-        default_path = os.path.join(save_dir, filename)
+        default_path = self.next_file_path()
+        os.makedirs(os.path.dirname(default_path) or ".", exist_ok=True)
 
         if quick_save:
             if hasattr(self, "last_saved_filepath") and self.last_saved_filepath:
@@ -81,6 +79,8 @@ class ExportMixin:
                 filepath = default_path
         elif auto:
             filepath = default_path
+        elif remote:
+            filepath = unique_path(default_path)
         else:
             filepath, _ = QFileDialog.getSaveFileName(
                 self, "Save Excel Data", default_path, "Excel files (*.xlsx)"
@@ -116,9 +116,10 @@ class ExportMixin:
 
             current_row = 7
             if hasattr(self, "token_inputs") and self.token_inputs:
+                saved = getattr(self, "token_saved", {})
                 for name, widget in self.token_inputs.items():
                     n = name.strip()
-                    if n:
+                    if n and (name not in saved or saved[name].isChecked()):  # ticked in Saving > Metadata
                         val = widget.text() if hasattr(widget, "text") else str(widget)
                         doc_ws[f"A{current_row}"] = f"{n}:"
                         doc_ws[f"B{current_row}"] = parse_auto_type(val)
@@ -181,24 +182,56 @@ class ExportMixin:
             self.unsaved_changes = False
             if self.app:
                 self.app.set_unsaved_state(self.tab_name, False)
-            if auto or quick_save:
-                msg = "Auto-Saved" if auto else "Quick Saved"
+            if auto or quick_save or remote:
+                msg = "Auto-Saved" if auto else "Quick Saved" if quick_save else "Saved (remote)"
                 self.lbl_status.setText(f"Status: {msg} at {datetime.datetime.now().strftime('%H:%M:%S')}")
                 self.lbl_status.setStyleSheet("color: #27ae60; font-weight: bold;")
             else:
                 QMessageBox.information(self, "Success", "Saved to Excel.")
+            return filepath
         except Exception as e:
+            if remote:
+                raise
             if auto or quick_save:
                 self.lbl_status.setText(f"Status: Save Failed ({str(e)})")
                 self.lbl_status.setStyleSheet("color: #e74c3c; font-weight: bold;")
             else:
                 QMessageBox.critical(self, "Error", str(e))
 
-    def save_graph(self):
+    def save_folder(self):
+        """The folder Save to Excel uses (Saving section), made if it isn't there yet."""
+        folder = self.ent_save_folder.text().strip() or "Data"
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def file_template(self):
+        """The file-name template this tab uses: the global one, or its own (Saving > File)."""
+        if self.chk_use_global_template.isChecked():
+            return (
+                self.app.config.get("global_filename_template", DEFAULT_TEMPLATE)
+                if self.app
+                else DEFAULT_TEMPLATE
+            )
+        return self.ent_save_template.text().strip() or DEFAULT_TEMPLATE
+
+    def next_file_path(self):
+        """Where Save to Excel saves now (made unique only when it saves): the save folder and the
+        template's file name. An empty token leaves no double space behind."""
+        filename = " ".join(self.get_resolved_string(self.file_template()).split()) or self.tab_name
+        if not filename.endswith(".xlsx"):
+            filename += ".xlsx"
+        return os.path.join(self.ent_save_folder.text().strip() or "Data", filename)
+
+    def save_graph(self, remote=False):
+        """Save the chart as a PNG; returns its path. ``remote``: no dialog (into the save folder,
+        under the default name) and errors are raised."""
         dt_str = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
-        filepath, _ = QFileDialog.getSaveFileName(
-            self, "Save Graph", f"{self.tab_name.replace(' ', '_')}_graph_{dt_str}.png", "PNG Image (*.png)"
-        )
+        name = f"{self.tab_name.replace(' ', '_')}_graph_{dt_str}.png"
+        if remote:
+            filepath = unique_path(os.path.join(self.save_folder(), name))
+            self.fig.savefig(filepath)
+            return filepath
+        filepath, _ = QFileDialog.getSaveFileName(self, "Save Graph", name, "PNG Image (*.png)")
         if filepath:
             try:
                 self.fig.savefig(filepath)

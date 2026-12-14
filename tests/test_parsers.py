@@ -11,6 +11,10 @@ from balance_streamer.parsers import parse_bonvoisin_response, parse_mt_sics_res
         ("  12.345 g\r\n", ("S", 12.345, "g")),
         ("-3.2 g", ("S", -3.2, "g")),
         ("150", ("S", 150.0, "g")),  # no unit sent: grams assumed
+        ("T   +  275.956 g\r\n", ("S", 275.956, "g")),  # Lachoi: a model letter first, not the unit
+        ("T   -    0.012 g", ("S", -0.012, "g")),  # a space between the sign and the digits
+        ("ST,GS,+  12.345 g", ("S", 12.345, "g")),
+        ("NET +0012.30 kg", ("S", 12.3, "kg")),
         ("", (None, None, None)),
     ],
 )

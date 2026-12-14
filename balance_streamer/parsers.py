@@ -2,14 +2,23 @@
 
 import re
 
+# The first number in the line, its sign (a space may come between them) and the unit right after it.
+_reading_pattern = re.compile(r"([-+]?)\s*(\d+(?:\.\d+)?|\.\d+)\s*([a-zA-Z]+)?")
+
 
 def parse_bonvoisin_response(response_str):
-    match = re.search(r"([-+]?(?:\d+\.\d+|\d+))", response_str)
+    """Bonvoisin, Lachoi and other balances that just send readings.
+
+    The unit is the word right after the number. A Lachoi starts each line with a model letter
+    ("T   +  275.956 g"): that letter is not the unit (2.1 and earlier showed "275.956 T").
+    """
+    match = _reading_pattern.search(response_str)
     if match:
-        value = float(match.group(1))
-        unit_match = re.search(r"([a-zA-Z]+)", response_str)
-        unit = unit_match.group(1) if unit_match else "g"
-        return "S", value, unit
+        sign, digits, unit = match.groups()
+        value = float(digits)
+        if sign == "-":
+            value = -value
+        return "S", value, unit or "g"
     return None, None, None
 
 

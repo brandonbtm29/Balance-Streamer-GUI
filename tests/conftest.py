@@ -90,11 +90,12 @@ def tab(window):
 
 @pytest.fixture(autouse=True)
 def _private_shortcut_state(tmp_path, monkeypatch):
-    """Keep the per-computer shortcut state and window layout files out of the real app folder."""
+    """Keep the per-computer shortcut state, window layout and Remote files out of the real app folder."""
     from balance_streamer import main_window, shortcut
 
     monkeypatch.setattr(shortcut, "STATE_FILE", str(tmp_path / "local_state.json"))
     monkeypatch.setattr(main_window, "WINDOW_STATE_PATH", str(tmp_path / "window_state.json"))
+    monkeypatch.setattr(main_window, "REMOTE_DIR", str(tmp_path))
 
 
 @pytest.fixture(autouse=True)
