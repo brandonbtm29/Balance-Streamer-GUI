@@ -47,6 +47,7 @@ import matplotlib.pyplot as plt
 import scipy.signal
 import scipy.stats
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.patches import Rectangle
 
 from .detect import DetectionCancelled, Detector, save_sample
 from .export import ExportMixin
@@ -108,6 +109,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
         self.build_ui()
         self.load_tab_settings()
+        self._watch_settings()
 
         # Update timer for GUI plotting
         self.update_timer = QTimer()
@@ -309,6 +311,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
         self.combo_xaxis = QComboBox()
         self.combo_xaxis.addItems(["Duration", "Timestamp"])
+        self.combo_xaxis.currentTextChanged.connect(self.clear_fit_drawing)  # it was drawn on the other axis
         l_axis.addWidget(QLabel("Plot X-Axis By:"))
         l_axis.addWidget(self.combo_xaxis)
 
@@ -330,10 +333,22 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         gb_ana.setLayout(l_ana)
         self.ent_fit_start = create_form_row(l_ana, "Fit Start (min):", "0")
         self.ent_fit_end = create_form_row(l_ana, "Fit End (min):", "10")
+        self.btn_fit_box = QPushButton("📐 Box on chart")
+        self.btn_fit_box.setCheckable(True)
+        self.btn_fit_box.setToolTip(
+            "Then drag across the chart over the readings to fit: Fit Start and End are filled in "
+            "and the fit runs when you let go. Press again to cancel."
+        )
+        self.btn_fit_box.toggled.connect(self.toggle_fit_box)
+        l_ana.addWidget(self.btn_fit_box)
         self.btn_apply_fit = QPushButton("Apply Linear Fit")
         self.btn_apply_fit.setStyleSheet("background-color: #e67e22; color: white;")
         self.btn_apply_fit.clicked.connect(self.apply_linear_fit)
         l_ana.addWidget(self.btn_apply_fit)
+        self.lbl_fit_result = QLabel("")
+        self.lbl_fit_result.setWordWrap(True)
+        self.lbl_fit_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        l_ana.addWidget(self.lbl_fit_result)
         pages["analysis"].addWidget(gb_ana)
 
         # --- Saving: the file (folder, name), its metadata tokens, Auto-Save ---
@@ -575,6 +590,72 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.update_button_text()
         self._update_run_strip()
 
+    # --- saving this tab's settings a moment after a change (not only when the window closes) ----
+
+    def _watch_settings(self):
+        """A crash, a forced close or a restart used to lose every change made since the app
+        opened: settings were written only when the window closed."""
+        self._settings_timer = QTimer(self)
+        self._settings_timer.setSingleShot(True)
+        self._settings_timer.setInterval(1500)
+        self._settings_timer.timeout.connect(self.save_settings_now)
+        line_edits = [
+            self.ent_interval,
+            self.ent_savgol_win,
+            self.ent_savgol_poly,
+            self.ent_filter_param,
+            self.ent_rpm,
+            self.ent_rollers,
+            self.ent_auto_stop_min,
+            self.ent_auto_stop_thresh,
+            self.ent_fit_start,
+            self.ent_fit_end,
+            self.ent_save_folder,
+            self.ent_save_template,
+            self.ent_autosave_min,
+            self.ent_xmin,
+            self.ent_xmax,
+            self.ent_ymin,
+            self.ent_ymax,
+            self.ent_flowmin,
+            self.ent_flowmax,
+        ]
+        for widget in line_edits:
+            widget.textChanged.connect(self.settings_changed)
+        for widget in (
+            self.chk_auto_x,
+            self.chk_auto_y_mass,
+            self.chk_auto_y_flow,
+            self.chk_show_flow,
+            self.chk_auto_stop,
+            self.chk_use_global_template,
+            self.chk_save_on_pause,
+        ):
+            widget.toggled.connect(self.settings_changed)
+        for widget in (self.combo_filter, self.combo_xaxis, self.combo_autosave):
+            widget.currentTextChanged.connect(self.settings_changed)
+        self.txt_notes.textChanged.connect(self.settings_changed)
+
+    @staticmethod
+    def _show_limit(widget, text):
+        """Auto-scale shows its limits in the boxes: not a change to save."""
+        widget.blockSignals(True)
+        try:
+            widget.setText(text)
+        finally:
+            widget.blockSignals(False)
+
+    def settings_changed(self, *_):
+        timer = getattr(self, "_settings_timer", None)
+        if timer is not None and not getattr(self, "_loading_settings", False):
+            timer.start()
+
+    def save_settings_now(self):
+        if self.app is None or self not in self.app.tab_objects:  # closed meanwhile
+            return
+        self.save_tab_settings()
+        self.app.save_config()
+
     def is_connected(self):
         """True while this tab's serial thread runs."""
         is_running = getattr(self.serial_thread, "isRunning", None)
@@ -735,6 +816,8 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         chk.setToolTip(f"Write {name} in the Excel file (Documentation sheet)")
         ent = QLineEdit(value)
         ent.textChanged.connect(self.update_file_preview)
+        ent.textChanged.connect(self.settings_changed)
+        chk.toggled.connect(self.settings_changed)
         self.l_tokens.addWidget(chk, row, 0)
         self.l_tokens.addWidget(QLabel(name), row, 1)
         self.l_tokens.addWidget(ent, row, 2)
@@ -1151,17 +1234,17 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
                     xl = self.ax_mass.get_xlim()
                     yl = self.ax_mass.get_ylim()
                     if self.chk_auto_x.isChecked():
-                        self.ent_xmin.setText(str(round(xl[0], 2)))
-                        self.ent_xmax.setText(str(round(xl[1], 2)))
+                        self._show_limit(self.ent_xmin, str(round(xl[0], 2)))
+                        self._show_limit(self.ent_xmax, str(round(xl[1], 2)))
                     if self.chk_auto_y_mass.isChecked():
-                        self.ent_ymin.setText(str(round(yl[0], 2)))
-                        self.ent_ymax.setText(str(round(yl[1], 2)))
+                        self._show_limit(self.ent_ymin, str(round(yl[0], 2)))
+                        self._show_limit(self.ent_ymax, str(round(yl[1], 2)))
 
                     if self.chk_show_flow.isChecked() and len(f_v) > 0:
                         fl = self.ax_flow.get_ylim()
                         if self.chk_auto_y_flow.isChecked():
-                            self.ent_flowmin.setText(str(round(fl[0], 2)))
-                            self.ent_flowmax.setText(str(round(fl[1], 2)))
+                            self._show_limit(self.ent_flowmin, str(round(fl[0], 2)))
+                            self._show_limit(self.ent_flowmax, str(round(fl[1], 2)))
 
                 self.canvas.draw_idle()
 
@@ -1241,8 +1324,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
         self.line_mass.set_data([], [])
         self.line_flow.set_data([], [])
-        self.line_fit.set_data([], [])
-        self.canvas.draw_idle()
+        self.clear_fit_drawing()
 
         self.table.setRowCount(0)
 
@@ -1268,6 +1350,99 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.last_flow_calc_n = -1
         self.update_gui_components()
 
+    # --- the fit range: typed in, or boxed on the chart ---------------------------------------------
+
+    def _x_shown(self):
+        """The x of each reading as the chart shows it (Duration or Timestamp minutes)."""
+        if self.combo_xaxis.currentText() == "Timestamp":
+            x = list(self.get_wall_clock_data())
+            if len(x) == len(self.times_min):
+                return x
+        return list(self.times_min)
+
+    def toggle_fit_box(self, on):
+        for cid in getattr(self, "_fit_cids", []):
+            self.canvas.mpl_disconnect(cid)
+        self._fit_cids = []
+        self._fit_x0 = None
+        if on:
+            self._fit_cids = [
+                self.canvas.mpl_connect("button_press_event", self._fit_press),
+                self.canvas.mpl_connect("motion_notify_event", self._fit_motion),
+                self.canvas.mpl_connect("button_release_event", self._fit_release),
+            ]
+            self.canvas.setCursor(Qt.CursorShape.CrossCursor)
+            self.lbl_fit_result.setText("Drag across the chart over the readings to fit.")
+        else:
+            self.canvas.unsetCursor()
+
+    def _on_chart(self, event):
+        return event.inaxes in (self.ax_mass, self.ax_flow) and event.xdata is not None
+
+    def _fit_press(self, event):
+        if event.button != 1 or not self._on_chart(event):
+            return
+        self._fit_x0 = self._fit_x1 = event.xdata
+        self._show_fit_span(event.xdata, event.xdata)
+
+    def _fit_motion(self, event):
+        if self._fit_x0 is None or not self._on_chart(event):
+            return
+        self._fit_x1 = event.xdata
+        self._show_fit_span(self._fit_x0, self._fit_x1)
+
+    def _fit_release(self, event):
+        if self._fit_x0 is None:
+            return
+        if self._on_chart(event):
+            self._fit_x1 = event.xdata
+        start, end = sorted((self._fit_x0, self._fit_x1))
+        self._fit_x0 = None
+        self.btn_fit_box.setChecked(False)  # one box per press of the button
+        self.fit_range_from_box(start, end)
+
+    def fit_range_from_box(self, start, end):
+        """A box drawn from start to end (in the chart's x): fill Fit Start/End, then fit."""
+        inside = [i for i, x in enumerate(self._x_shown()) if start <= x <= end]
+        if len(inside) < 2:
+            self._show_fit_span(None, None)
+            self.lbl_fit_result.setText("Fewer than 2 readings in that box: drag over more of the line.")
+            return False
+        self.ent_fit_start.setText(f"{round(self.times_min[inside[0]], 3):g}")
+        self.ent_fit_end.setText(f"{round(self.times_min[inside[-1]], 3):g}")
+        self.apply_linear_fit()
+        return True
+
+    def _show_fit_span(self, start, end):
+        """Shade the fit range on the chart (None: no shading). An artist, not a patch, so
+        auto-scale doesn't stretch the axis to it."""
+        span = getattr(self, "fit_span", None)
+        if span is not None:
+            try:
+                span.remove()
+            except (ValueError, NotImplementedError):
+                pass
+            self.fit_span = None
+        if start is not None and end is not None:
+            rect = Rectangle(
+                (start, 0),
+                end - start,
+                1,
+                transform=self.ax_mass.get_xaxis_transform(),
+                facecolor="#f1c40f",
+                edgecolor="#f39c12",
+                alpha=0.2,
+                zorder=0,
+            )
+            self.fit_span = self.ax_mass.add_artist(rect)
+        self.canvas.draw_idle()
+
+    def clear_fit_drawing(self, *_):
+        self.line_fit.set_data([], [])
+        self._show_fit_span(None, None)
+        if hasattr(self, "lbl_fit_result"):
+            self.lbl_fit_result.setText("")
+
     def apply_linear_fit(self):
         if len(self.times_min) < 2:
             return
@@ -1275,20 +1450,28 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             start_min = float(self.ent_fit_start.text())
             end_min = float(self.ent_fit_end.text())
         except ValueError:
+            self.lbl_fit_result.setText("Fit Start and Fit End need numbers (minutes).")
             return
 
         valid_indices = [i for i, t in enumerate(self.times_min) if start_min <= t <= end_min]
         if len(valid_indices) < 2:
+            self.lbl_fit_result.setText("Fewer than 2 readings between Fit Start and Fit End.")
             return
 
         x_vals = [self.times_min[i] for i in valid_indices]
         y_vals = [self.weights[i] for i in valid_indices]
+        x_shown = self._x_shown()  # draw where the chart shows these readings (Timestamp axis too)
 
         try:
             slope, intercept, r_value, p_value, std_err = scipy.stats.linregress(x_vals, y_vals)
             fit_y = [slope * x + intercept for x in x_vals]
-            self.line_fit.set_data(x_vals, fit_y)
-            self.canvas.draw_idle()
+            self.line_fit.set_data([x_shown[i] for i in valid_indices], fit_y)
+            self._show_fit_span(x_shown[valid_indices[0]], x_shown[valid_indices[-1]])
+            unit = self.current_unit if getattr(self, "unit_set", False) else "g"
+            self.lbl_fit_result.setText(
+                f"{x_vals[0]:.2f} to {x_vals[-1]:.2f} min, {len(x_vals)} readings\n"
+                f"Slope {slope:.4f} {unit}/min · R² {r_value**2:.4f}"
+            )
 
             note = f"\n[Linear Fit: {start_min} to {end_min} min] Avg Flow Rate: {slope:.4f} g/min | R²: {r_value**2:.4f}"
             self.txt_notes.append(note)

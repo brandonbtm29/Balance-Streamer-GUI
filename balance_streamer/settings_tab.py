@@ -40,6 +40,9 @@ class GlobalSavingSettingsWidget(QWidget):
         super().__init__(parent)
 
         self.config = config or {}
+        # Kept now: in its scroll area parent() is no longer the Settings tab, so Save Globally
+        # used to neither save nor refresh the tabs' tokens (they went in at the next other save).
+        self.app_ref = getattr(parent, "app_ref", None)
 
         main_layout = QVBoxLayout(self)
 
@@ -135,11 +138,11 @@ class GlobalSavingSettingsWidget(QWidget):
         self.config["global_default_save_folder"] = self.ent_folder.text().strip()
         self.config["global_filename_template"] = self.ent_template.text()
         self.config["global_tokens"] = self.get_tokens()
-        if hasattr(self.parent(), "app_ref"):
-            self.parent().app_ref.save_config()
-            for tab in self.parent().app_ref.tab_objects:
+        if self.app_ref is not None:
+            for tab in self.app_ref.tab_objects:
                 if hasattr(tab, "refresh_tokens"):
                     tab.refresh_tokens()
+            self.app_ref.save_config()
 
     def browse_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Save Folder", self.ent_folder.text().strip())
@@ -215,6 +218,36 @@ class GlobalSavingSettingsWidget(QWidget):
 
     def get_tokens(self):
         return [{"name": n.text(), "value": v.text()} for _, n, v in self.token_rows if n.text().strip()]
+
+    def _shown(self):
+        return self.ent_folder.text().strip(), self.ent_template.text(), self.get_tokens()
+
+    @staticmethod
+    def _in(config):
+        tokens = config.get("global_tokens") or []
+        return (
+            config.get("global_default_save_folder", "Data"),
+            config.get("global_filename_template", "<Tab Name>_<Date>_<Time>"),
+            [
+                {"name": t.get("name", ""), "value": t.get("value", "")}
+                for t in tokens
+                if t.get("name", "").strip()
+            ],
+        )
+
+    def follow_config(self, previous):
+        """Another computer changed the global saving settings: show them here, unless this page
+        has edits of its own (then Save Globally decides)."""
+        new = self._in(self.config)
+        if new == self._shown() or self._shown() != self._in(previous):
+            return
+        folder, template, tokens = new
+        self.ent_folder.setText(folder)
+        self.ent_template.setText(template)
+        for row in list(self.token_rows):
+            self.remove_token_row(row)
+        for t in tokens:
+            self.add_token_row(t["name"], t["value"])
 
 
 class SettingsTab(QWidget):

@@ -45,7 +45,8 @@ the run is still going. It was built for column experiments in a polymer enginee
   Session, Clear Data). The settings are in five sections down the left (Connect, Record, Chart,
   Analysis, Saving): click one to open it beside the chart, click it again to give the chart the
   whole width. Settings → Section Order sets their order.
-- **Tare** above the chart; **pump calibration** in the Record section and **linear fit** in Analysis.
+- **Tare** above the chart; **pump calibration** in the Record section and **linear fit** in Analysis
+  (type its start and end, or press **Box on chart** and drag across the chart).
 - **Sharing**: from your laptop or another PC, show the lab computer's balance tabs in your own
   Balance Streamer and press their buttons (Record, Save to Excel, + New Tab...), over Tailscale.
   See [Sharing](#sharing-the-lab-computers-tabs-from-another-computer).
@@ -205,6 +206,13 @@ usual file name (never over another file); with the data folder in Syncthing the
 other computers by themselves. The Record, Chart, Analysis and Saving settings, Detect and Recover
 Session are changed on the lab computer itself. Settings → Sharing there lists what other computers
 did, and its status bar shows who is watching. See [SECURITY.md](SECURITY.md) for how pairing works.
+
+### Settings shared by several computers
+
+With the settings in Syncthing, each copy of the app saves only what changed on its own computer
+and keeps the rest of config.json as the other computers left it; their changes show up in the
+open tabs within a few seconds. A tab's settings are saved a moment after each change. When the
+same setting was changed on two computers before they synced, the computer that saved last wins.
 
 ## Where files go
 

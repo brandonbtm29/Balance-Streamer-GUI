@@ -56,7 +56,21 @@ class TabConfigMixin:
                 "unsaved": False,
             }
         old = kb[self.tab_name].get("settings") or {}
-        kb[self.tab_name]["settings"] = {
+        settings = self.settings_dict()
+        kb[self.tab_name]["settings"] = dict(
+            settings,
+            col_widths=[self.table.columnWidth(i) for i in range(self.table.columnCount())],
+        )
+        self._settings_seen = settings  # what config.json has from this tab: see follow_config
+        # The dividers are now saved per computer; keep any old values for older versions.
+        for key in SPLITTERS:
+            if key in old:
+                kb[self.tab_name]["settings"][key] = old[key]
+
+    def settings_dict(self):
+        """Every setting of this tab, as kept in config.json: for the open tab (known_balances) and
+        for Save Tab Configuration (saved_tabs). One list, so the two can't drift apart."""
+        settings = {
             "interval": self.ent_interval.text(),
             "savgol_win": self.ent_savgol_win.text(),
             "savgol_poly": self.ent_savgol_poly.text(),
@@ -67,9 +81,13 @@ class TabConfigMixin:
             "do_auto_scale_x": self.chk_auto_x.isChecked(),
             "do_auto_scale_y_mass": self.chk_auto_y_mass.isChecked(),
             "do_auto_scale_y_flow": self.chk_auto_y_flow.isChecked(),
+            "show_flow": self.chk_show_flow.isChecked(),
+            "x_axis": self.combo_xaxis.currentText(),
             "do_auto_stop": self.chk_auto_stop.isChecked(),
             "auto_stop_min": self.ent_auto_stop_min.text(),
             "auto_stop_thresh": self.ent_auto_stop_thresh.text(),
+            "fit_start": self.ent_fit_start.text(),
+            "fit_end": self.ent_fit_end.text(),
             "experiment_notes": self.txt_notes.toPlainText(),
             "save_folder": self.ent_save_folder.text().strip(),
             "use_global_template": self.chk_use_global_template.isChecked(),
@@ -83,15 +101,10 @@ class TabConfigMixin:
             "ymax": self.ent_ymax.text(),
             "flowmin": self.ent_flowmin.text(),
             "flowmax": self.ent_flowmax.text(),
-            "col_widths": [self.table.columnWidth(i) for i in range(self.table.columnCount())],
         }
-        # The dividers are now saved per computer; keep any old values for older versions.
-        for key in SPLITTERS:
-            if key in old:
-                kb[self.tab_name]["settings"][key] = old[key]
-
         if hasattr(self, "token_inputs"):
-            kb[self.tab_name]["settings"].update(self.token_settings())
+            settings.update(self.token_settings())
+        return settings
 
     def token_settings(self):
         """This tab's metadata for config.json: the values, which are ticked (written in the Excel
@@ -119,108 +132,128 @@ class TabConfigMixin:
     def load_tab_settings(self):
         if not self.app:
             return
+        self._loading_settings = True  # not a change to save
+        try:
+            self._load_tab_settings()
+        finally:
+            self._loading_settings = False
+        self._settings_seen = self.settings_dict()
+
+    def _load_tab_settings(self):
         kb = self.app.config.get("known_balances", {})
         # Dividers: this computer's own, or else the ones an older version saved in config.json.
         old = kb.get(self.tab_name, {}).get("settings") or {}
         self.restore_layout(self.app.tab_layout(self.tab_name) or old)
-        if self.tab_name in kb and "settings" in kb[self.tab_name]:
-            settings = kb[self.tab_name]["settings"]
-            if "interval" in settings:
-                self.ent_interval.setText(settings["interval"])
-            if "savgol_win" in settings:
-                self.ent_savgol_win.setText(settings["savgol_win"])
-            if "savgol_poly" in settings:
-                self.ent_savgol_poly.setText(settings["savgol_poly"])
-            if "filter_type" in settings:
-                self.combo_filter.setCurrentText(settings["filter_type"])
-            if "filter_param" in settings:
-                self.ent_filter_param.setText(settings["filter_param"])
-            if "rpm" in settings:
-                self.ent_rpm.setText(settings["rpm"])
-            if "rollers" in settings:
-                self.ent_rollers.setText(settings["rollers"])
-            if "do_auto_scale_x" in settings:
-                self.chk_auto_x.setChecked(settings["do_auto_scale_x"])
-            if "do_auto_scale_y_mass" in settings:
-                self.chk_auto_y_mass.setChecked(settings["do_auto_scale_y_mass"])
-            if "do_auto_scale_y_flow" in settings:
-                self.chk_auto_y_flow.setChecked(settings["do_auto_scale_y_flow"])
-            if "do_auto_stop" in settings:
-                self.chk_auto_stop.setChecked(settings["do_auto_stop"])
-            if "auto_stop_min" in settings:
-                self.ent_auto_stop_min.setText(settings["auto_stop_min"])
-            if "auto_stop_thresh" in settings:
-                self.ent_auto_stop_thresh.setText(settings["auto_stop_thresh"])
-            if "experiment_notes" in settings:
-                self.txt_notes.setText(settings["experiment_notes"])
-            if "save_folder" in settings:
-                self.ent_save_folder.setText(settings["save_folder"])
+        settings = kb.get(self.tab_name, {}).get("settings")
+        if isinstance(settings, dict):
+            self.apply_tab_settings(settings)
 
-            if "xmin" in settings:
-                self.ent_xmin.setText(settings["xmin"])
-            if "xmax" in settings:
-                self.ent_xmax.setText(settings["xmax"])
-            if "ymin" in settings:
-                self.ent_ymin.setText(settings["ymin"])
-            if "ymax" in settings:
-                self.ent_ymax.setText(settings["ymax"])
-            if "flowmin" in settings:
-                self.ent_flowmin.setText(settings["flowmin"])
-            if "flowmax" in settings:
-                self.ent_flowmax.setText(settings["flowmax"])
+    TOKEN_KEYS = ("tab_tokens", "tab_tokens_saved", "tab_own_tokens")
 
-            if "use_global_template" in settings:
-                self.chk_use_global_template.setChecked(settings["use_global_template"])
-            if "save_template" in settings:
-                self.ent_save_template.setText(settings["save_template"])
+    def apply_tab_settings(self, settings):
+        """Show these settings in the tab's boxes (only the keys given)."""
+        if "interval" in settings:
+            self.ent_interval.setText(settings["interval"])
+        if "savgol_win" in settings:
+            self.ent_savgol_win.setText(settings["savgol_win"])
+        if "savgol_poly" in settings:
+            self.ent_savgol_poly.setText(settings["savgol_poly"])
+        if "filter_type" in settings:
+            self.combo_filter.setCurrentText(settings["filter_type"])
+        if "filter_param" in settings:
+            self.ent_filter_param.setText(settings["filter_param"])
+        if "rpm" in settings:
+            self.ent_rpm.setText(settings["rpm"])
+        if "rollers" in settings:
+            self.ent_rollers.setText(settings["rollers"])
+        if "do_auto_scale_x" in settings:
+            self.chk_auto_x.setChecked(settings["do_auto_scale_x"])
+        if "do_auto_scale_y_mass" in settings:
+            self.chk_auto_y_mass.setChecked(settings["do_auto_scale_y_mass"])
+        if "do_auto_scale_y_flow" in settings:
+            self.chk_auto_y_flow.setChecked(settings["do_auto_scale_y_flow"])
+        if "do_auto_stop" in settings:
+            self.chk_auto_stop.setChecked(settings["do_auto_stop"])
+        if "auto_stop_min" in settings:
+            self.ent_auto_stop_min.setText(settings["auto_stop_min"])
+        if "auto_stop_thresh" in settings:
+            self.ent_auto_stop_thresh.setText(settings["auto_stop_thresh"])
+        if "experiment_notes" in settings:
+            self.txt_notes.setText(settings["experiment_notes"])
+        if "save_folder" in settings:
+            self.ent_save_folder.setText(settings["save_folder"])
+        if "xmin" in settings:
+            self.ent_xmin.setText(settings["xmin"])
+        if "xmax" in settings:
+            self.ent_xmax.setText(settings["xmax"])
+        if "ymin" in settings:
+            self.ent_ymin.setText(settings["ymin"])
+        if "ymax" in settings:
+            self.ent_ymax.setText(settings["ymax"])
+        if "flowmin" in settings:
+            self.ent_flowmin.setText(settings["flowmin"])
+        if "flowmax" in settings:
+            self.ent_flowmax.setText(settings["flowmax"])
+        if isinstance(settings.get("show_flow"), bool):
+            self.chk_show_flow.setChecked(settings["show_flow"])
+        if settings.get("x_axis") in ("Duration", "Timestamp"):
+            self.combo_xaxis.setCurrentText(settings["x_axis"])
+        if "fit_start" in settings:
+            self.ent_fit_start.setText(settings["fit_start"])
+        if "fit_end" in settings:
+            self.ent_fit_end.setText(settings["fit_end"])
+        if "use_global_template" in settings:
+            self.chk_use_global_template.setChecked(settings["use_global_template"])
+        if "save_template" in settings:
+            self.ent_save_template.setText(settings["save_template"])
+        if "autosave_mode" in settings:
+            self.combo_autosave.setCurrentText(settings["autosave_mode"])
+        if "autosave_min" in settings:
+            self.ent_autosave_min.setText(settings["autosave_min"])
+        if "save_on_pause" in settings:
+            self.chk_save_on_pause.setChecked(settings["save_on_pause"])
+        if "col_widths" in settings:
+            for i, w in enumerate(settings["col_widths"]):
+                if i < self.table.columnCount():
+                    self.table.setColumnWidth(i, w)
+        if "tab_tokens" in settings and hasattr(self, "token_inputs"):
+            self.load_token_settings(settings)
 
-            if "autosave_mode" in settings:
-                self.combo_autosave.setCurrentText(settings["autosave_mode"])
-            if "autosave_min" in settings:
-                self.ent_autosave_min.setText(settings["autosave_min"])
-            if "save_on_pause" in settings:
-                self.chk_save_on_pause.setChecked(settings["save_on_pause"])
+    def follow_config(self):
+        """Show what another computer changed in this tab's settings, once save_config or
+        pull_config has merged it into app.config. Without this the boxes kept the old values and
+        the next save wrote them back, undoing the other computer's change."""
+        if not self.app:
+            return
+        settings = self.app.config.get("known_balances", {}).get(self.tab_name, {}).get("settings")
+        if not isinstance(settings, dict):
+            return
+        mine = self.settings_dict()
+        seen = getattr(self, "_settings_seen", None) or mine
 
-            if "col_widths" in settings:
-                for i, w in enumerate(settings["col_widths"]):
-                    if i < self.table.columnCount():
-                        self.table.setColumnWidth(i, w)
+        def edited_here(key):  # changed in this tab since it last loaded or saved (maybe not saved yet)
+            return mine.get(key) != seen.get(key, mine.get(key))
 
-            if "tab_tokens" in settings and hasattr(self, "token_inputs"):
-                self.load_token_settings(settings)
+        changed = {k: v for k, v in settings.items() if k in mine and mine[k] != v and not edited_here(k)}
+        if "filter_type" in changed and "filter_param" in settings and not edited_here("filter_param"):
+            changed["filter_param"] = settings["filter_param"]  # a new type resets the value
+        tokens = [k for k in self.TOKEN_KEYS if k in settings]
+        if any(k in changed for k in tokens) and not any(edited_here(k) for k in tokens):
+            changed.update({k: settings[k] for k in tokens})
+        else:
+            for k in tokens:
+                changed.pop(k, None)
+        if not changed:
+            return
+        self._loading_settings = True
+        try:
+            self.apply_tab_settings(changed)
+        finally:
+            self._loading_settings = False
+        self._settings_seen = dict(seen, **{k: v for k, v in changed.items()})
 
     def save_tab_config(self, quiet=False):
-        settings_dict = {
-            "interval": self.ent_interval.text(),
-            "savgol_win": self.ent_savgol_win.text(),
-            "savgol_poly": self.ent_savgol_poly.text(),
-            "filter_type": self.combo_filter.currentText(),
-            "filter_param": self.ent_filter_param.text(),
-            "rpm": self.ent_rpm.text(),
-            "rollers": self.ent_rollers.text(),
-            "do_auto_scale_x": self.chk_auto_x.isChecked(),
-            "do_auto_scale_y_mass": self.chk_auto_y_mass.isChecked(),
-            "do_auto_scale_y_flow": self.chk_auto_y_flow.isChecked(),
-            "do_auto_stop": self.chk_auto_stop.isChecked(),
-            "auto_stop_min": self.ent_auto_stop_min.text(),
-            "auto_stop_thresh": self.ent_auto_stop_thresh.text(),
-            "experiment_notes": self.txt_notes.toPlainText(),
-            "save_folder": self.ent_save_folder.text().strip(),
-            "use_global_template": self.chk_use_global_template.isChecked(),
-            "save_template": self.ent_save_template.text(),
-            "autosave_mode": self.combo_autosave.currentText(),
-            "autosave_min": self.ent_autosave_min.text(),
-            "save_on_pause": self.chk_save_on_pause.isChecked(),
-            "xmin": self.ent_xmin.text(),
-            "xmax": self.ent_xmax.text(),
-            "ymin": self.ent_ymin.text(),
-            "ymax": self.ent_ymax.text(),
-            "flowmin": self.ent_flowmin.text(),
-            "flowmax": self.ent_flowmax.text(),
-        }
-
-        if hasattr(self, "token_inputs"):
-            settings_dict.update(self.token_settings())
+        settings_dict = self.settings_dict()
 
         cfg = {
             "name": self.tab_name,

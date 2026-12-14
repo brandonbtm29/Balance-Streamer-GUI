@@ -1,5 +1,6 @@
 """The main window: one Settings tab plus a tab per balance."""
 
+import copy
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ from PyQt6.QtWidgets import (
 
 import single_instance
 
-from . import __version__
+from . import __version__, config_merge
 from .balance_tab import BalanceTab
 from .cables import cable_of, holds_other_cable, port_with_cable, usable_cable
 from .paths import APP_DIR, CONFIG_DIR
@@ -116,10 +117,19 @@ class MultiBalanceApp(QMainWindow):
 
         self.config_path = os.path.join(CONFIG_DIR, "config.json")
         self.config = {"auto_connect": True, "known_balances": {}, "saved_tabs": []}
+        # The file as this copy last read or wrote it: a save writes only what changed here since
+        # then and keeps the rest of the file as it is now (other computers share it; config_merge.py).
+        self._config_base = {}
+        self._config_stamp = None
         if os.path.exists(self.config_path):
             try:
-                with open(self.config_path) as f:
-                    self.config.update(json.load(f))
+                with open(self.config_path, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    raise ValueError("not a JSON object")
+                self.config.update(loaded)
+                self._config_base = copy.deepcopy(loaded)
+                self._config_stamp = self._config_file_stamp()
             except (OSError, ValueError):
                 # Keep the unreadable file so saving the defaults doesn't destroy it.
                 log.exception("Couldn't read %s; starting from default settings", self.config_path)
@@ -267,6 +277,10 @@ class MultiBalanceApp(QMainWindow):
         QTimer.singleShot(800, self.settings_tab.shortcut_panel.startup_check)
         self.remote_host.apply_settings()
         QTimer.singleShot(300, self.remote_view.restore)
+        self._config_watch = QTimer(self)  # take in other computers' changes (Syncthing)
+        self._config_watch.setInterval(3000)
+        self._config_watch.timeout.connect(self.pull_config)
+        self._config_watch.start()
 
     def _new_tab_clicked(self):
         if self.remote_view.active:
@@ -369,25 +383,87 @@ class MultiBalanceApp(QMainWindow):
         subprocess.Popen([sys.executable] + sys.argv)  # noqa: S603 (restarts this app)
         QApplication.quit()
 
+    def _read_config_file(self):
+        """config.json as it is on disk now (another computer may have changed it), or None."""
+        try:
+            with open(self.config_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _config_file_stamp(self):
+        try:
+            st = os.stat(self.config_path)
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def _show_merged_config(self, previous):
+        """After other computers' changes were merged in: show them in the open tabs and on the
+        Settings > Saving page, so the boxes don't keep (and later save back) the old values."""
+        for tab in self.tab_objects:
+            if hasattr(tab, "follow_config"):
+                tab.follow_config()
+        global_widget = getattr(getattr(self, "settings_tab", None), "global_widget", None)
+        if global_widget is not None:
+            global_widget.follow_config(previous)
+
+    def pull_config(self):
+        """config.json changed on disk (another computer's save, synced): take it in now rather
+        than at this copy's next save."""
+        stamp = self._config_file_stamp()
+        if stamp is None or stamp == self._config_stamp:
+            return
+        self._config_stamp = stamp
+        disk = self._read_config_file()
+        if disk is None or disk == self._config_base:
+            return
+        merged = config_merge.merge(self._config_base, self.config, disk)
+        if not isinstance(merged, dict):
+            return
+        previous = copy.deepcopy(self.config)
+        self.config.clear()
+        self.config.update(merged)
+        self._config_base = copy.deepcopy(disk)  # what this copy changed still differs, so it saves later
+        self._show_merged_config(previous)
+
     def save_config(self):
-        if "known_balances" in self.config:
-            new_known = {}
-            for i in range(self.tabs.count()):
-                tab = self.tabs.widget(i)
-                if tab.tab_name in self.config["known_balances"]:
-                    new_known[tab.tab_name] = self.config["known_balances"][tab.tab_name]
-            for name, details in self.config["known_balances"].items():
-                if name not in new_known:
-                    new_known[name] = details
+        for tab in self.tab_objects:  # a change still waiting for its timer goes in now
+            timer = getattr(tab, "_settings_timer", None)
+            if timer is not None and timer.isActive():
+                timer.stop()
+                tab.save_tab_settings()
+        known = self.config.get("known_balances")
+        if isinstance(known, dict):  # the open tabs first, in their order on the tab bar
+            open_tabs = sorted(self.tab_objects, key=self.tabs.indexOf)
+            new_known = {t.tab_name: known[t.tab_name] for t in open_tabs if t.tab_name in known}
+            new_known.update({name: details for name, details in known.items() if name not in new_known})
             self.config["known_balances"] = new_known
 
+        merged = self.config
+        disk = self._read_config_file()
+        if disk is not None and disk != self._config_base:  # changed elsewhere since this copy read it
+            merged = config_merge.merge(self._config_base, self.config, disk)
+            if not isinstance(merged, dict):
+                merged = self.config
         try:
             tmp_path = self.config_path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(self.config, f, indent=4)
+                json.dump(merged, f, indent=4)
             replace_file(tmp_path, self.config_path)
         except (OSError, TypeError, ValueError):
             log.exception("Couldn't save settings to %s", self.config_path)
+            return
+        self._config_stamp = self._config_file_stamp()
+        if merged is not self.config:  # take in the other computers' changes (same dict: others hold it)
+            previous = copy.deepcopy(self.config)
+            self.config.clear()
+            self.config.update(merged)
+            self._config_base = copy.deepcopy(self.config)
+            self._show_merged_config(previous)
+        else:
+            self._config_base = copy.deepcopy(self.config)
 
     def save_connection(self, name, brand, port):
         known = self.config.setdefault("known_balances", {})

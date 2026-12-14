@@ -4,6 +4,28 @@ All notable changes to Balance Streamer. Versions follow [Semantic Versioning](h
 new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1.0.0 → 1.0.1).
 A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 
+## [2.3.0] - 2026-12-14
+
+### Added
+- **Box on chart** (Analysis → Linear Fit): press it, then drag across the chart over the readings to
+  fit. Fit Start and Fit End are filled in from the box, the range is shaded and the fit runs when
+  you let go. The fit's range, number of readings, slope and R² show under the button.
+
+### Fixed
+- **Tab settings no longer change by themselves** (smoothing and derivative ones included). Every
+  copy of the app that shares config.json (Syncthing) used to write back its own old view of every
+  tab whenever it saved, undoing changes made on another computer. A save now writes only what
+  changed on this computer since it last read the file and keeps the rest of the file as it is now,
+  and changes made elsewhere show up in the open tabs within a few seconds.
+- Tab settings are saved a moment after each change, not only when the window or tab closes, so a
+  crash, a forced close or an update no longer loses them.
+- Show Flow Rate, Plot X-Axis By, Fit Start and Fit End are now kept with the tab's settings and in
+  saved tab configurations (they went back to their defaults at each start).
+- **Save Globally** (Settings → Global Settings) saves at once and updates the open tabs' tokens; it
+  had stopped doing either since the page moved into a scroll area, so the change waited for the
+  app's next save.
+- The linear fit is drawn in the right place when the chart's x-axis is Timestamp.
+
 ## [2.2.0] - 2026-12-14
 
 ### Added
