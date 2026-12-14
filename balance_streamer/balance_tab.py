@@ -11,7 +11,7 @@ import time
 import matplotlib
 import serial
 from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QPalette
+from PyQt6.QtGui import QFontMetrics, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -25,11 +25,11 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMenu,
     QMessageBox,
     QProgressDialog,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTableWidget,
@@ -50,11 +50,19 @@ from .detect import DetectionCancelled, Detector, save_sample
 from .export import ExportMixin
 from .flow import FlowMixin
 from .recovery import RecoveryMixin
-from .sections import DEFAULT_SECTION, SECTION_KEYS, section_icon, section_label, section_order, section_title
+from .sections import (
+    DEFAULT_SECTION,
+    SECTION_KEYS,
+    section_icon,
+    section_key,
+    section_label,
+    section_order,
+    section_title,
+)
 from .serial_worker import SerialWorker, available_ports
 from .tab_config import TabConfigMixin
 from .update_panel import _Task
-from .widgets import SectionGroup
+from .widgets import SectionGroup, WrapRow
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +116,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
     def update_button_text(self):
         """The Record button says what pressing it does."""
         if self.recording:
-            self.btn_record.setText("■ Stop")
+            self.btn_record.setText("⏹ Stop")
             self.btn_record.setStyleSheet("background-color: #c0392b; color: white; font-weight: bold;")
         else:
             self.btn_record.setText("▶ Resume" if self.times_sec else "▶ Record")
@@ -179,7 +187,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             return ent
 
         # --- Connect ---
-        gb_conn = SectionGroup()
+        gb_conn = SectionGroup("Connection")
         l_conn = QVBoxLayout()
         gb_conn.setLayout(l_conn)
         l_conn.addWidget(QLabel("Balance Brand:"))
@@ -223,7 +231,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         pages["connect"].addWidget(gb_conn)
 
         # --- Record ---
-        gb_rec = SectionGroup()
+        gb_rec = SectionGroup("Recording")
         l_rec = QVBoxLayout()
         gb_rec.setLayout(l_rec)
         self.ent_interval = create_form_row(l_rec, "Interval (s):", "1.0")
@@ -240,7 +248,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         gb_der.setLayout(l_der)
         self.ent_savgol_win = create_form_row(l_der, "SavGol Window:", "5")
         self.ent_savgol_poly = create_form_row(l_der, "SavGol Poly:", "3")
-        pages["flow"].addWidget(gb_der)
+        pages["record"].addWidget(gb_der)
 
         gb_filt = SectionGroup("Secondary Smoothing")
         l_filt = QVBoxLayout()
@@ -259,7 +267,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.btn_apply_filter.setStyleSheet("background-color: #27ae60; color: white;")
         self.btn_apply_filter.clicked.connect(self.manual_apply_filters)
         l_filt.addWidget(self.btn_apply_filter)
-        pages["flow"].addWidget(gb_filt)
+        pages["record"].addWidget(gb_filt)
 
         gb_cal = SectionGroup("Pump Calibration")
         l_cal = QVBoxLayout()
@@ -270,7 +278,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.btn_log_cal.setStyleSheet("background-color: #8e44ad; color: white; font-weight: bold;")
         self.btn_log_cal.clicked.connect(self.log_calibration)
         l_cal.addWidget(self.btn_log_cal)
-        pages["flow"].addWidget(gb_cal)
+        pages["record"].addWidget(gb_cal)
 
         # --- Chart ---
         gb_axis = SectionGroup("Axis Limits")
@@ -397,16 +405,16 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.refresh_tokens()
 
         # --- Notes ---
-        gb_notes = SectionGroup()
+        gb_notes = SectionGroup("Experiment notes")
         l_notes = QVBoxLayout()
         gb_notes.setLayout(l_notes)
         self.txt_notes = QTextEdit()
         self.txt_notes.setMinimumHeight(220)
         l_notes.addWidget(self.txt_notes)
-        pages["notes"].addWidget(gb_notes)
+        pages["analysis"].addWidget(gb_notes)
 
         # --- This tab (also on the tab bar: + New Tab, and a right-click on a tab) ---
-        gb_tab = SectionGroup()
+        gb_tab = SectionGroup("This tab")
         l_tab = QVBoxLayout()
         gb_tab.setLayout(l_tab)
 
@@ -434,7 +442,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.btn_close_tab.setStyleSheet("background-color: #e74c3c; color: white;")
         self.btn_close_tab.clicked.connect(self.close_tab)
         l_tab.addWidget(self.btn_close_tab)
-        pages["tab"].addWidget(gb_tab)
+        pages["connect"].addWidget(gb_tab)
 
         for page_layout in pages.values():
             page_layout.addStretch()
@@ -494,53 +502,56 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
     # --- the run strip: status, live readings and what you press during a run ----------------------
 
     def _build_run_strip(self, main_layout):
-        self.run_strip = QFrame()
+        """State and live readings, then every action as a button. The buttons fill the rest of the
+        row, and move to a row of their own when the window is too narrow for both."""
+        readings = QWidget()
+        info = QHBoxLayout(readings)
+        info.setContentsMargins(0, 0, 0, 0)
+        info.setSpacing(20)
+        self.lbl_state = QLabel()
+        info.addWidget(self.lbl_state)
+        self.lbl_mass_value = self._readout(info, "Mass", "-00000.000 mg")
+        self.lbl_flow_value = self._readout(info, "Flow", "-0000.0000 g/min")
+        self.lbl_elapsed_value = self._readout(info, "Elapsed", "000:00:00")
+
+        self.run_buttons = QWidget()
+        actions = QHBoxLayout(self.run_buttons)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(6)
+
+        def action(text, slot, tip=None):
+            btn = QPushButton(text)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.clicked.connect(slot)
+            if tip:
+                btn.setToolTip(tip)
+            actions.addWidget(btn)
+            return btn
+
+        self.btn_record = action("", self.toggle_record)
+        self.btn_tare = action("⚖ Tare", self.tare_balance, "Tare the balance")
+        self.btn_save_excel = action("📊 Save to Excel", self.save_excel)
+        self.btn_quick_save = action(
+            "⚡ Quick Save",
+            lambda: self.save_excel(quick_save=True),
+            "Overwrite the last Auto-Save file without asking.",
+        )
+        self.btn_save_graph = action("🖼 Save Graph PNG", lambda: self.save_graph())
+        self.btn_recover = action("↺ Recover Session", lambda: self.prompt_session_recovery())
+        self.btn_clear = action("🗑 Clear Data", lambda: self.request_clear_data())
+
+        self.run_strip = WrapRow(readings, self.run_buttons)
         self.run_strip.setObjectName("runStrip")
         self.run_strip.setStyleSheet(
             "#runStrip { border: 1px solid palette(mid); border-radius: 8px; background: palette(base); }"
         )
-        strip = QHBoxLayout(self.run_strip)
-        strip.setContentsMargins(12, 6, 12, 6)
-        strip.setSpacing(20)
-
-        self.lbl_state = QLabel()
-        strip.addWidget(self.lbl_state)
-        self.lbl_mass_value = self._readout(strip, "Mass")
-        self.lbl_flow_value = self._readout(strip, "Flow")
-        self.lbl_elapsed_value = self._readout(strip, "Elapsed")
-        strip.addStretch()
-
-        self.btn_record = QPushButton()
-        self.btn_record.setMinimumWidth(110)
-        self.btn_record.clicked.connect(self.toggle_record)
-        strip.addWidget(self.btn_record)
-
-        self.btn_save_excel = QPushButton("Save to Excel")
-        self.btn_save_excel.clicked.connect(self.save_excel)
-        strip.addWidget(self.btn_save_excel)
-
-        self.btn_tare = QPushButton("Tare")
-        self.btn_tare.setToolTip("Tare the balance")
-        self.btn_tare.clicked.connect(self.tare_balance)
-        strip.addWidget(self.btn_tare)
-
-        self.btn_more = QPushButton("More")
-        more = QMenu(self.btn_more)
-        more.setToolTipsVisible(True)
-        self.act_quick_save = more.addAction("Quick Save", lambda: self.save_excel(quick_save=True))
-        self.act_quick_save.setToolTip("Overwrite the last Auto-Save file without asking.")
-        self.act_save_graph = more.addAction("Save Graph PNG", lambda: self.save_graph())
-        self.act_recover = more.addAction("Recover Session", lambda: self.prompt_session_recovery())
-        more.addSeparator()
-        self.act_clear = more.addAction("Clear Data", lambda: self.request_clear_data())
-        self.btn_more.setMenu(more)
-        strip.addWidget(self.btn_more)
-
+        self.run_strip.grid.setContentsMargins(12, 6, 12, 6)
         main_layout.addWidget(self.run_strip)
         self.update_button_text()
         self._update_run_strip()
 
-    def _readout(self, layout, caption):
+    def _readout(self, layout, caption, widest):
+        """A caption over a bold value, kept as wide as ``widest`` so the row doesn't shift as it changes."""
         box = QVBoxLayout()
         box.setSpacing(0)
         label = QLabel(caption)
@@ -550,6 +561,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         font.setBold(True)
         font.setPointSizeF(font.pointSizeF() * 1.35)
         value.setFont(font)
+        value.setMinimumWidth(QFontMetrics(font).horizontalAdvance(widest))
         box.addWidget(label)
         box.addWidget(value)
         layout.addLayout(box)
@@ -637,6 +649,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
 
     def open_section(self, key):
         """Show this section beside the chart. None closes the panel, so the chart gets the width."""
+        key = section_key(key) if isinstance(key, str) else key
         if key not in self._section_pages:
             key = None
         self.current_section = key

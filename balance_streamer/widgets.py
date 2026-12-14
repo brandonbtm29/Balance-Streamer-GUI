@@ -1,8 +1,10 @@
-"""Small reusable widgets: collapsible boxes, section groups and the section-order editor."""
+"""Small reusable widgets: collapsible boxes, section groups, a row that wraps, and the section-order editor."""
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -13,6 +15,55 @@ from PyQt6.QtWidgets import (
 )
 
 from .sections import SECTION_KEYS, section_order, section_title
+
+
+class WrapRow(QFrame):
+    """Two parts side by side when they fit, otherwise the second under the first.
+
+    The second part fills the width either way (give its widgets an Expanding size policy).
+    The row's minimum width is what the stacked arrangement needs, so a window can still be made
+    narrow: below the side-by-side width the second part moves down instead.
+    """
+
+    def __init__(self, first, second, parent=None):
+        super().__init__(parent)
+        self.first, self.second = first, second
+        self.grid = QGridLayout(self)
+        self.grid.setHorizontalSpacing(20)
+        self.grid.setVerticalSpacing(6)
+        self.grid.addWidget(first, 0, 0)
+        self.grid.setColumnStretch(1, 1)
+        self.one_row = None
+        self.rearrange()
+
+    def side_by_side_width(self):
+        m = self.grid.contentsMargins()
+        return (
+            m.left()
+            + m.right()
+            + self.first.sizeHint().width()
+            + self.grid.horizontalSpacing()
+            + self.second.minimumSizeHint().width()
+        )
+
+    def rearrange(self):
+        """Put the second part beside the first or under it, for the row's current width."""
+        m = self.grid.contentsMargins()
+        stacked = max(self.first.minimumSizeHint().width(), self.second.minimumSizeHint().width())
+        self.setMinimumWidth(m.left() + m.right() + stacked)
+        one_row = self.width() >= self.side_by_side_width()
+        if one_row == self.one_row:
+            return
+        self.one_row = one_row
+        self.grid.removeWidget(self.second)
+        if one_row:
+            self.grid.addWidget(self.second, 0, 1)
+        else:
+            self.grid.addWidget(self.second, 1, 0, 1, 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.rearrange()
 
 
 class CollapsibleBox(QWidget):

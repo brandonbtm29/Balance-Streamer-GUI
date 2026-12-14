@@ -1,13 +1,15 @@
-"""The balance tab's layout (2.0): run strip, section rail and the panel beside the chart."""
+"""The balance tab's layout (2.0, five sections since 2.1): run strip, section rail and the panel beside the chart."""
 
 import contextlib
 import os
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
 
 from balance_streamer.paths import CONFIG_DIR
 from balance_streamer.sections import DEFAULT_SECTION, SECTION_KEYS, section_order
+from balance_streamer.widgets import WrapRow
 
 
 @pytest.fixture(autouse=True)
@@ -28,32 +30,32 @@ def test_rail_has_every_section_and_connect_opens_first(tab):
     assert _rail(tab) == SECTION_KEYS
     assert tab.current_section == DEFAULT_SECTION
     assert tab.section_buttons["connect"].isChecked()
-    assert tab.lbl_panel_title.text() == "Connection"
+    assert tab.lbl_panel_title.text() == "Connection and tab"
 
 
 def test_clicking_the_open_section_closes_the_panel(tab):
     tab.section_buttons["connect"].click()
     assert tab.current_section is None and tab.panel.isHidden()
     assert not any(b.isChecked() for b in tab.section_buttons.values())
-    tab.section_buttons["flow"].click()
-    assert tab.current_section == "flow" and not tab.panel.isHidden()
-    assert tab.section_stack.currentWidget() is tab._section_pages["flow"]
-    assert [k for k, b in tab.section_buttons.items() if b.isChecked()] == ["flow"]
+    tab.section_buttons["chart"].click()
+    assert tab.current_section == "chart" and not tab.panel.isHidden()
+    assert tab.section_stack.currentWidget() is tab._section_pages["chart"]
+    assert [k for k, b in tab.section_buttons.items() if b.isChecked()] == ["chart"]
     tab.btn_close_panel.click()
     assert tab.current_section is None and tab.panel.isHidden()
 
 
 def test_every_setting_is_in_its_section(tab):
     where = {
-        "connect": [tab.combo_brand, tab.btn_detect, tab.combo_com, tab.btn_connect, tab.lbl_status],
-        "record": [tab.ent_interval, tab.chk_auto_stop],
-        "flow": [tab.ent_savgol_win, tab.combo_filter, tab.ent_rpm, tab.btn_log_cal],
+        "connect": [tab.combo_brand, tab.btn_detect, tab.combo_com, tab.btn_connect, tab.lbl_status]
+        + [tab.ent_new_tab, tab.btn_save_tab, tab.btn_load_tab, tab.btn_close_tab],
+        "record": [tab.ent_interval, tab.chk_auto_stop]
+        + [tab.ent_savgol_win, tab.combo_filter, tab.ent_rpm, tab.btn_log_cal],
         "chart": [tab.chk_auto_x, tab.combo_xaxis, tab.btn_apply_lims],
-        "analysis": [tab.ent_fit_start, tab.btn_apply_fit],
+        "analysis": [tab.ent_fit_start, tab.btn_apply_fit, tab.txt_notes],
         "saving": [tab.ent_save_folder, tab.combo_autosave, tab.btn_add_tab_token],
-        "notes": [tab.txt_notes],
-        "tab": [tab.ent_new_tab, tab.btn_save_tab, tab.btn_load_tab, tab.btn_close_tab],
     }
+    assert sorted(where) == sorted(SECTION_KEYS)
     for key, widgets in where.items():
         page = tab._section_pages[key]
         for widget in widgets:
@@ -85,20 +87,66 @@ def test_run_strip_shows_state_and_live_readings(tab):
 def test_record_button_says_what_it_does(tab):
     assert tab.btn_record.text() == "▶ Record"
     tab.toggle_record()
-    assert tab.btn_record.text() == "■ Stop"
+    assert tab.btn_record.text() == "⏹ Stop"
     tab.times_sec.append(1.0)
     tab.toggle_record()
     assert tab.btn_record.text() == "▶ Resume"
     tab.times_sec.clear()
 
 
-def test_more_menu_has_the_other_actions(tab, monkeypatch):
-    texts = [a.text() for a in tab.btn_more.menu().actions() if a.text()]
-    assert texts == ["Quick Save", "Save Graph PNG", "Recover Session", "Clear Data"]
-    asked = []
-    monkeypatch.setattr(tab, "request_clear_data", lambda: asked.append(True))
-    tab.act_clear.trigger()
-    assert asked == [True]
+def test_every_action_is_a_button_with_its_icon(tab, monkeypatch):
+    layout = tab.run_buttons.layout()
+    texts = [layout.itemAt(i).widget().text() for i in range(layout.count())]
+    assert texts == [
+        "▶ Record",
+        "⚖ Tare",
+        "📊 Save to Excel",
+        "⚡ Quick Save",
+        "🖼 Save Graph PNG",
+        "↺ Recover Session",
+        "🗑 Clear Data",
+    ]
+    called = []
+    monkeypatch.setattr(tab, "request_clear_data", lambda: called.append("clear"))
+    monkeypatch.setattr(tab, "prompt_session_recovery", lambda: called.append("recover"))
+    monkeypatch.setattr(tab, "save_graph", lambda: called.append("graph"))
+    monkeypatch.setattr(tab, "save_excel", lambda quick_save=False: called.append(("excel", quick_save)))
+    for btn in (tab.btn_clear, tab.btn_recover, tab.btn_save_graph, tab.btn_quick_save):
+        btn.click()
+    assert called == ["clear", "recover", "graph", ("excel", True)]
+
+
+def test_buttons_fill_the_row_and_move_down_when_narrow():
+    first = QPushButton("State and readings " * 3)
+    second = QWidget()
+    row_layout = QHBoxLayout(second)
+    for i in range(7):
+        row_layout.addWidget(QPushButton(f"Button {i}"))
+    row = WrapRow(first, second)
+    row.show()
+    try:
+        row.resize(row.side_by_side_width() + 200, 80)
+        QApplication.processEvents()
+        assert row.one_row and row.grid.getItemPosition(row.grid.indexOf(second))[:2] == (0, 1)
+        assert second.width() > second.minimumSizeHint().width()  # the extra width went to the buttons
+
+        row.resize(row.side_by_side_width() - 1, 80)
+        QApplication.processEvents()
+        assert not row.one_row and row.grid.getItemPosition(row.grid.indexOf(second))[:2] == (1, 0)
+        assert row.minimumWidth() < row.side_by_side_width()  # the window can still be made narrow
+    finally:
+        row.close()
+
+
+def test_run_strip_wraps_by_its_width_and_never_holds_the_window_wide(window):
+    """Font sizes differ between computers (and CI), so this checks the rule, not a pixel width."""
+    window.resize(1900, 1000)
+    window.show()
+    for _ in range(5):  # the strip's own layout settles a few events after the window's
+        QApplication.processEvents()
+    strip = window.tab_objects[0].run_strip
+    assert strip.one_row == (strip.width() >= strip.side_by_side_width())
+    assert strip.minimumWidth() < strip.side_by_side_width()
 
 
 def test_tab_bar_menu_and_double_click(window, monkeypatch):
@@ -116,9 +164,18 @@ def test_tab_bar_menu_and_double_click(window, monkeypatch):
 
 def test_section_order_keeps_every_section():
     assert section_order({}) == SECTION_KEYS
-    assert section_order({"section_order": ["notes", "bogus", "notes", "flow"]})[:2] == ["notes", "flow"]
-    assert sorted(section_order({"section_order": ["notes"]})) == sorted(SECTION_KEYS)
-    assert section_order({"section_order": "notes"}) == SECTION_KEYS
+    assert section_order({"section_order": ["saving", "bogus", "saving", "chart"]})[:2] == ["saving", "chart"]
+    assert sorted(section_order({"section_order": ["saving"]})) == sorted(SECTION_KEYS)
+    assert section_order({"section_order": "saving"}) == SECTION_KEYS
+    # an order saved by 2.0, which had Flow, Notes and Tab as sections of their own
+    old = ["notes", "saving", "flow", "tab", "chart", "record", "analysis", "connect"]
+    assert section_order({"section_order": old}) == ["analysis", "saving", "record", "connect", "chart"]
+
+
+def test_a_section_saved_by_2_0_opens_where_it_went(tab):
+    for old, new in (("tab", "connect"), ("flow", "record"), ("notes", "analysis")):
+        tab.restore_layout({"section": old})
+        assert tab.current_section == new and tab.section_buttons[new].isChecked()
 
 
 def test_open_section_is_restored_and_closed_counts(tab):

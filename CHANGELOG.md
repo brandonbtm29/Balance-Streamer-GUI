@@ -4,6 +4,18 @@ All notable changes to Balance Streamer. Versions follow [Semantic Versioning](h
 new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1.0.0 → 1.0.1).
 A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 
+## [2.1.0] - 2026-12-13
+
+### Changed
+- **Every action is a button again, with its icon**: ▶ Record, ⚖ Tare, 📊 Save to Excel, ⚡ Quick
+  Save, 🖼 Save Graph PNG, ↺ Recover Session and 🗑 Clear Data fill the strip above the chart (the
+  More menu is gone). On a window too narrow for one row, the buttons move to a row of their own.
+- **Five sections instead of eight**: Connect also holds the tab's own actions (was Tab), Record
+  also holds flow and smoothing (was Flow), and Analysis also holds the experiment notes (was
+  Notes). The section order and the open section saved by 2.0 carry over.
+- **+ New Tab and Load Tab Configuration** are two buttons side by side at the right of the tab bar
+  (Load Tab Configuration was behind the arrow next to + New Tab).
+
 ## [2.0.0] - 2026-12-13
 
 A new layout for each balance tab. Updating from 1.x keeps your tabs, saved tab configurations
@@ -291,7 +303,8 @@ version number, tests and a proper README.
 Earlier versions were co-developed with Google Gemini in Antigravity; development continues with
 Claude (Anthropic).
 
-[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.1...v2.0.0
 [1.8.1]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.7.0...v1.8.0

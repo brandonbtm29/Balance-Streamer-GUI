@@ -10,6 +10,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
+    QHBoxLayout,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -134,19 +135,22 @@ class MultiBalanceApp(QMainWindow):
         layout.addWidget(self.tabs)
 
         # Always there, at the right of the tab bar: Add Tab and Load Tab Configuration also live in
-        # each balance tab's Tab Management box, so with every balance tab closed they were gone.
+        # each balance tab's own Connect section, so with every balance tab closed they were gone.
+        self.tab_corner = QWidget()
+        corner = QHBoxLayout(self.tab_corner)
+        corner.setContentsMargins(0, 0, 4, 0)
+        corner.setSpacing(4)
         self.btn_new_tab = QToolButton()
         self.btn_new_tab.setText("+ New Tab")
-        self.btn_new_tab.setToolTip(
-            "Add a balance tab. The arrow opens a saved tab configuration (Save Tab Configuration)."
-        )
-        self.btn_new_tab.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        new_tab_menu = QMenu(self.btn_new_tab)
-        new_tab_menu.addAction("New Balance Tab", lambda: self.add_tab())
-        new_tab_menu.addAction("Load Tab Configuration...", lambda: self.open_saved_tab())
-        self.btn_new_tab.setMenu(new_tab_menu)
+        self.btn_new_tab.setToolTip("Add an empty balance tab.")
         self.btn_new_tab.clicked.connect(lambda: self.add_tab())
-        self.tabs.setCornerWidget(self.btn_new_tab, Qt.Corner.TopRightCorner)
+        corner.addWidget(self.btn_new_tab)
+        self.btn_open_saved_tab = QToolButton()
+        self.btn_open_saved_tab.setText("📂 Load Tab Configuration")
+        self.btn_open_saved_tab.setToolTip("Open a tab saved with Save Tab Configuration.")
+        self.btn_open_saved_tab.clicked.connect(lambda: self.open_saved_tab())
+        corner.addWidget(self.btn_open_saved_tab)
+        self.tabs.setCornerWidget(self.tab_corner, Qt.Corner.TopRightCorner)
         # A balance tab's own actions on the tab itself: right-click for a menu, double-click to rename.
         tab_bar = self.tabs.tabBar()
         tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -418,8 +422,8 @@ class MultiBalanceApp(QMainWindow):
             QMessageBox.information(
                 self,
                 "Load Tab Configuration",
-                "No saved tab configurations yet. In a balance tab, use Tab Management → Save Tab "
-                "Configuration to keep one.",
+                "No saved tab configurations yet. Right-click a balance tab (or open its Connect "
+                "section) and choose Save Tab Configuration to keep one.",
             )
             return
         current = self.tabs.currentWidget()
