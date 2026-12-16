@@ -16,6 +16,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from . import fitting
+
 # The tab's dividers: saved per computer in window_state.json (see main_window.py). Older
 # versions kept them in config.json under the same names.
 SPLITTERS = {"splitter_state": "splitter", "mid_splitter_state": "mid_splitter"}
@@ -88,6 +90,11 @@ class TabConfigMixin:
             "auto_stop_thresh": self.ent_auto_stop_thresh.text(),
             "fit_start": self.ent_fit_start.text(),
             "fit_end": self.ent_fit_end.text(),
+            "fit_model": self.combo_fit_model.currentText(),
+            "fit_custom": self.ent_fit_custom.text(),
+            "steady_tol": self.ent_steady_tol.text(),
+            "steady_min": self.ent_steady_min.text(),
+            "density": self.ent_density.text(),
             "experiment_notes": self.txt_notes.toPlainText(),
             "save_folder": self.ent_save_folder.text().strip(),
             "use_global_template": self.chk_use_global_template.isChecked(),
@@ -113,11 +120,25 @@ class TabConfigMixin:
             "tab_tokens": {k: v.text() for k, v in self.token_inputs.items()},
             "tab_tokens_saved": {k: c.isChecked() for k, c in self.token_saved.items()},
             "tab_own_tokens": sorted(self._own_tokens),
+            "tab_token_choices": {
+                k: list(v) for k, v in self._token_choices.items() if k in self.token_inputs
+            },
         }
 
     def load_token_settings(self, settings):
         """The opposite of ``token_settings``. Settings from before 2.2 don't say which tokens are
         the tab's own, so every one that isn't global is kept as the tab's own."""
+        choices = settings.get("tab_token_choices")
+        if isinstance(choices, dict):  # before the values, so they can be picked from the lists
+            lists = {
+                str(k): [str(c).strip() for c in v if str(c).strip()]
+                for k, v in choices.items()
+                if isinstance(v, list)
+            }
+            lists = {k: v for k, v in lists.items() if v}
+            if lists != self._token_choices:
+                self._token_choices = lists
+                self.refresh_tokens()
         own = settings.get("tab_own_tokens")
         saved = settings.get("tab_tokens_saved")
         saved = saved if isinstance(saved, dict) else {}
@@ -148,7 +169,7 @@ class TabConfigMixin:
         if isinstance(settings, dict):
             self.apply_tab_settings(settings)
 
-    TOKEN_KEYS = ("tab_tokens", "tab_tokens_saved", "tab_own_tokens")
+    TOKEN_KEYS = ("tab_tokens", "tab_tokens_saved", "tab_own_tokens", "tab_token_choices")
 
     def apply_tab_settings(self, settings):
         """Show these settings in the tab's boxes (only the keys given)."""
@@ -202,6 +223,16 @@ class TabConfigMixin:
             self.ent_fit_start.setText(settings["fit_start"])
         if "fit_end" in settings:
             self.ent_fit_end.setText(settings["fit_end"])
+        if settings.get("fit_model") in fitting.MODELS:
+            self.combo_fit_model.setCurrentText(settings["fit_model"])
+        if "fit_custom" in settings:
+            self.ent_fit_custom.setText(settings["fit_custom"])
+        if "steady_tol" in settings:
+            self.ent_steady_tol.setText(settings["steady_tol"])
+        if "steady_min" in settings:
+            self.ent_steady_min.setText(settings["steady_min"])
+        if "density" in settings:
+            self.ent_density.setText(settings["density"])
         if "use_global_template" in settings:
             self.chk_use_global_template.setChecked(settings["use_global_template"])
         if "save_template" in settings:

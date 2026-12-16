@@ -45,8 +45,10 @@ the run is still going. It was built for column experiments in a polymer enginee
   Session, Clear Data). The settings are in five sections down the left (Connect, Record, Chart,
   Analysis, Saving): click one to open it beside the chart, click it again to give the chart the
   whole width. Settings → Section Order sets their order.
-- **Tare** above the chart; **pump calibration** in the Record section and **linear fit** in Analysis
-  (type its start and end, or press **Box on chart** and drag across the chart).
+- **Tare** above the chart; **pump calibration** in the Record section; **fitting** in Analysis
+  (a line, a curve, flow approaching a steady value or your own equation; over a stretch you type,
+  box on the chart or let **Find steady flow** pick), with every fit kept in a table, compared with
+  the Flow set token and saved in the Excel file's Fits sheet.
 - **Sharing**: from your laptop or another PC, show the lab computer's balance tabs in your own
   Balance Streamer and press their buttons (Record, Save to Excel, + New Tab...), over Tailscale.
   See [Sharing](#sharing-the-lab-computers-tabs-from-another-computer).
@@ -162,7 +164,9 @@ Version 1.0.0 has no update button: update it once by running `git pull` in the 
    `<Start Date> <Start Time> Flow rate <Run> C<Column> <Material>`, with the next file's name
    shown under it. Its **Metadata** rows hold each token's value for this tab; ticked ones are also
    written in the Excel file's Documentation sheet. Tokens for every tab are set in Settings →
-   Global Settings, and **+ Add Token to This Tab** adds one for this tab only.
+   Global Settings, and **+ Add Token to This Tab** adds one for this tab only. **☰** beside a token
+   gives it a list of values on this tab (one per line), so it becomes a drop-down: handy when
+   others run the checks and each balance only ever sees a few columns or materials.
 5. Add a tab for each extra balance with **+ New Tab** at the right of the tab bar (or **Add Tab**
    in the Connect section). **Save Tab Configuration** keeps a tab's brand, port and settings;
    **Load Tab Configuration**, next to + New Tab, opens one again, even after you closed it.
@@ -180,6 +184,30 @@ The buttons above the chart, left to right:
 | 🖼 Save Graph PNG | Save the chart as an image |
 | ↺ Recover Session | Restore a run from the backup files |
 | 🗑 Clear Data | Clear the readings in this tab and start a new run (asks first if they aren't saved to Excel) |
+
+### Analysis: fitting a stretch of the run
+
+The **Analysis** section fits an equation to the mass readings between **Fit Start** and **Fit End**
+(minutes; t in an equation counts from Fit Start):
+
+| Equation | Use it for | Its flow |
+|---|---|---|
+| Linear, m = a + b·t | a steady flow | the slope b |
+| Curve (quadratic), m = a + b·t + c·t² | a flow that speeds up or slows down evenly | the mean slope |
+| Approach to steady flow, m = m0 + Q·(t − τ·(1 − e^(−t/τ))) | the start of a run, as the flow rises to steady | Q |
+| Custom equation | anything else: type it, e.g. `m0 + Q*t + A*exp(-t/k)` | the mean slope |
+
+A custom equation may use + − * / ^, ( ), exp, log (ln), log10, sqrt, abs, sin, cos, tan, tanh,
+pi and e; every other name is a parameter, fitted from a start of 1.
+
+Set the stretch by typing it, with **📐 Box on chart** (drag across the chart), or with
+**🔎 Find steady flow**, which picks the longest stretch where the flow stays within the given ±
+(5% by default) for at least the given time (2 min) and fits it. Each fit goes in the **Fits**
+table, labelled with the tab's **Cartridge Label** token (double-click to change it), with its
+flow, how far that is from the **Flow set** token (mL/min, using the density given; more than 5% shows
+in orange), R², the stretch, and the mean ± SD of the smoothed flow there. Click a row to see its
+stretch on the chart; **Copy** puts the table on the clipboard. Save to Excel adds a **Fits** sheet
+with every fit, its parameters and errors. Clear Data clears the fits with the readings.
 
 ## Sharing: the lab computer's tabs from another computer
 

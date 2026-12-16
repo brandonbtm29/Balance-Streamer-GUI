@@ -1,9 +1,10 @@
 """Small reusable widgets: collapsible boxes, section groups, a row that wraps, and the section-order editor."""
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFontMetrics, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -16,6 +17,69 @@ from PyQt6.QtWidgets import (
 )
 
 from .sections import SECTION_KEYS, section_order, section_title
+
+
+class WrapLabel(QLabel):
+    """A word-wrapped label that keeps the height its text needs at its width. A plain wrapped
+    QLabel in the side panel was squeezed to fewer lines than its text, so the end of a long
+    file name was cut off."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setWordWrap(True)
+
+    def setText(self, text):  # noqa: N802 - Qt's name
+        super().setText(text)
+        self._fit()
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt's name
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        if self.width() > 0:
+            height = self.heightForWidth(self.width())
+            if height > 0 and height != self.minimumHeight():
+                self.setMinimumHeight(height)
+
+
+class ChoiceBox(QComboBox):
+    """A token's value picked from a list (Saving → Metadata → ☰ Choices), standing in for the
+    text box: it has the same text(), setText() and textChanged. The first entry is blank (not
+    chosen yet). A value that isn't in the list, typed before the list existed, is kept and shown."""
+
+    textChanged = pyqtSignal(str)
+
+    def __init__(self, choices, value="", parent=None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.addItem("")
+        for choice in choices:
+            if choice and self.findText(choice) < 0:
+                self.addItem(choice)
+        self.currentTextChanged.connect(self.textChanged.emit)
+        self.setText(value)
+
+    def choices(self):
+        return [self.itemText(i) for i in range(1, self.count())]
+
+    def text(self):
+        return self.currentText()
+
+    def setText(self, value):  # noqa: N802 - the same name as QLineEdit's
+        value = value or ""
+        index = self.findText(value)
+        if index < 0:
+            self.addItem(value)
+            index = self.count() - 1
+        self.setCurrentIndex(index)
+
+    def wheelEvent(self, event):  # noqa: N802 - Qt's name
+        """Scrolling the panel over a list doesn't change it; only once it's clicked."""
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 def readout(layout, caption, widest):

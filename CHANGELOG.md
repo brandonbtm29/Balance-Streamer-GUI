@@ -4,6 +4,33 @@ All notable changes to Balance Streamer. Versions follow [Semantic Versioning](h
 new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1.0.0 → 1.0.1).
 A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 
+## [2.4.0] - 2026-12-15
+
+### Added
+- **Drop-down lists for tokens**, per tab: ☰ beside a token in Saving → Metadata takes a list of
+  values (one per line), and on that tab the token becomes a drop-down of them, so whoever runs a
+  check picks the column or material instead of typing it. An empty list makes it a text box again;
+  a value typed before the list existed is kept. The lists are kept with the tab's settings and in
+  saved tab configurations, and show up on the other computers.
+- **More equations** in Analysis: Curve (quadratic), Approach to steady flow (Q and its time
+  constant τ) and a Custom equation you type, besides Linear. Each fit shows its parameters with
+  their errors, R², and the flow it gives.
+- **Find steady flow**: picks the longest stretch where the flow stays within ±5% (you set it) for at
+  least 2 minutes (you set it too), shades it and fits it.
+- **The Fits table**: every fit, labelled with the tab's Cartridge Label token, with its flow, how far
+  it is from the Flow set token (mL/min, with the density you give; beyond 5% in orange), R², its
+  stretch and the mean ± SD of the smoothed flow there. Labels can be changed; Remove, Copy and Clear.
+  Clicking a row shows its stretch on the chart.
+- **A Fits sheet** in the Excel file (Save to Excel, Quick Save, Auto-Save) with every fit, its
+  parameters, flow statistics and Flow set comparison.
+
+### Fixed
+- The next file's name under Saving → File was cut off after two lines; the whole name shows now.
+
+### Changed
+- The Analysis section's code is in `analysis.py` and its maths in `fitting.py`. "Apply Linear Fit"
+  is now **Fit**, for the chosen equation; the note it adds names the equation and the cartridge.
+
 ## [2.3.0] - 2026-12-14
 
 ### Added
@@ -358,7 +385,9 @@ version number, tests and a proper README.
 Earlier versions were co-developed with Google Gemini in Antigravity; development continues with
 Claude (Anthropic).
 
-[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.3.0...v2.4.0
+[2.3.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v1.8.1...v2.0.0

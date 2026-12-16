@@ -38,6 +38,11 @@ NOT_DEFAULTS = {
     "auto_stop_thresh": "0.3",
     "fit_start": "1.5",
     "fit_end": "4",
+    "fit_model": "Approach to steady flow",
+    "fit_custom": "a + b*t",
+    "steady_tol": "3",
+    "steady_min": "4",
+    "density": "0.997",
     "experiment_notes": "C2612 visit",
     "save_folder": "Data/Column Runs/Test",
     "use_global_template": False,
@@ -245,11 +250,11 @@ def test_a_box_on_the_chart_sets_the_range_and_fits(window):
     tab._fit_release(_event(tab, 6.1))
 
     assert (tab.ent_fit_start.text(), tab.ent_fit_end.text()) == ("2.5", "6")
-    assert "Slope 0.8000 g/min" in tab.lbl_fit_result.text()
+    assert "Linear: flow 0.8000 g/min (slope)" in tab.lbl_fit_result.text()
     assert "8 readings" in tab.lbl_fit_result.text()
     assert len(tab.line_fit.get_data()[0]) == 8
     assert not tab.btn_fit_box.isChecked()  # one box per press of the button
-    assert "[Linear Fit: 2.5 to 6.0 min]" in tab.txt_notes.toPlainText()
+    assert "[Linear fit, 2.50 to 6.00 min] Flow 0.8000 g/min" in tab.txt_notes.toPlainText()
 
 
 def test_a_box_dragged_right_to_left_works_too(window):
@@ -297,7 +302,7 @@ def test_the_fit_is_drawn_where_the_timestamp_axis_shows_the_readings(window):
     tab.combo_xaxis.setCurrentText("Timestamp")
     tab.ent_fit_start.setText("1")
     tab.ent_fit_end.setText("4")
-    tab.apply_linear_fit()
+    tab.apply_fit()
     assert list(tab.line_fit.get_data()[0]) == pytest.approx([1, 2, 13, 14])
 
     tab.combo_xaxis.setCurrentText("Duration")  # drawn for the other axis: cleared

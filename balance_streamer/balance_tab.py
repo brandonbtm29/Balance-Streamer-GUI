@@ -44,11 +44,9 @@ from PyQt6.QtWidgets import (
 
 matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
-import scipy.signal
-import scipy.stats
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.patches import Rectangle
 
+from .analysis import AnalysisMixin
 from .detect import DetectionCancelled, Detector, save_sample
 from .export import ExportMixin
 from .flow import FlowMixin
@@ -65,7 +63,7 @@ from .sections import (
 from .serial_worker import SerialWorker, available_ports
 from .tab_config import TabConfigMixin
 from .update_panel import _Task
-from .widgets import SectionGroup, WrapRow, readout
+from .widgets import ChoiceBox, SectionGroup, WrapLabel, WrapRow, readout
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +71,7 @@ log = logging.getLogger(__name__)
 PILL_STYLE = "background: {}; color: white; font-weight: bold; border-radius: 10px; padding: 3px 10px;"
 
 
-class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget):
+class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, AnalysisMixin, QWidget):
     """One tab per balance: connection, live chart, table, filters and saving."""
 
     def __init__(self, parent=None, app=None, tab_name="Balance"):
@@ -327,29 +325,8 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         l_axis.addWidget(self.btn_apply_lims)
         pages["chart"].addWidget(gb_axis)
 
-        # --- Analysis ---
-        gb_ana = SectionGroup("Linear Fit")
-        l_ana = QVBoxLayout()
-        gb_ana.setLayout(l_ana)
-        self.ent_fit_start = create_form_row(l_ana, "Fit Start (min):", "0")
-        self.ent_fit_end = create_form_row(l_ana, "Fit End (min):", "10")
-        self.btn_fit_box = QPushButton("📐 Box on chart")
-        self.btn_fit_box.setCheckable(True)
-        self.btn_fit_box.setToolTip(
-            "Then drag across the chart over the readings to fit: Fit Start and End are filled in "
-            "and the fit runs when you let go. Press again to cancel."
-        )
-        self.btn_fit_box.toggled.connect(self.toggle_fit_box)
-        l_ana.addWidget(self.btn_fit_box)
-        self.btn_apply_fit = QPushButton("Apply Linear Fit")
-        self.btn_apply_fit.setStyleSheet("background-color: #e67e22; color: white;")
-        self.btn_apply_fit.clicked.connect(self.apply_linear_fit)
-        l_ana.addWidget(self.btn_apply_fit)
-        self.lbl_fit_result = QLabel("")
-        self.lbl_fit_result.setWordWrap(True)
-        self.lbl_fit_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        l_ana.addWidget(self.lbl_fit_result)
-        pages["analysis"].addWidget(gb_ana)
+        # --- Analysis: fit an equation, the fits table (analysis.py) ---
+        self._build_analysis(pages["analysis"], create_form_row)
 
         # --- Saving: the file (folder, name), its metadata tokens, Auto-Save ---
         gb_file = SectionGroup("File")
@@ -389,8 +366,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.btn_insert_token.setEnabled(False)  # on with the tab's own template
         name_row.addWidget(self.btn_insert_token)
         l_file.addLayout(name_row)
-        self.lbl_file_preview = QLabel("")
-        self.lbl_file_preview.setWordWrap(True)
+        self.lbl_file_preview = WrapLabel("")
         self.lbl_file_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.lbl_file_preview.setForegroundRole(QPalette.ColorRole.PlaceholderText)
         l_file.addWidget(self.lbl_file_preview)
@@ -419,6 +395,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.token_inputs = {}  # name -> its value box
         self.token_saved = {}  # name -> its "write in the Excel file" box
         self._own_tokens = set()  # names only this tab has (the rest are Settings → Global Settings')
+        self._token_choices = {}  # name -> the list its drop-down offers on this tab (☰ Choices)
         pages["saving"].addWidget(self.gb_tokens)
 
         gb_save = SectionGroup("Auto-Save")
@@ -610,6 +587,10 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             self.ent_auto_stop_thresh,
             self.ent_fit_start,
             self.ent_fit_end,
+            self.ent_fit_custom,
+            self.ent_steady_tol,
+            self.ent_steady_min,
+            self.ent_density,
             self.ent_save_folder,
             self.ent_save_template,
             self.ent_autosave_min,
@@ -632,7 +613,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
             self.chk_save_on_pause,
         ):
             widget.toggled.connect(self.settings_changed)
-        for widget in (self.combo_filter, self.combo_xaxis, self.combo_autosave):
+        for widget in (self.combo_filter, self.combo_xaxis, self.combo_autosave, self.combo_fit_model):
             widget.currentTextChanged.connect(self.settings_changed)
         self.txt_notes.textChanged.connect(self.settings_changed)
 
@@ -808,28 +789,68 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self._own_tokens &= set(self.token_inputs)
         self.refresh_local_token_buttons()
         self.update_file_preview()
+        self.update_flow_set_label()  # Analysis → Fits compares with the Flow set token
 
     def _add_token_row(self, name, value, saved=True, own=False):
         row = self.l_tokens.rowCount()
         chk = QCheckBox()
         chk.setChecked(saved)
         chk.setToolTip(f"Write {name} in the Excel file (Documentation sheet)")
-        ent = QLineEdit(value)
+        choices = self._token_choices.get(name) or []
+        ent = ChoiceBox(choices, value) if choices else QLineEdit(value)
+        if choices:
+            ent.setToolTip(f"Pick {name} from this tab's list (☰ to change the list)")
         ent.textChanged.connect(self.update_file_preview)
         ent.textChanged.connect(self.settings_changed)
         chk.toggled.connect(self.settings_changed)
+        ent.textChanged.connect(self.update_flow_set_label)
         self.l_tokens.addWidget(chk, row, 0)
         self.l_tokens.addWidget(QLabel(name), row, 1)
         self.l_tokens.addWidget(ent, row, 2)
+        btn_choices = QToolButton()
+        btn_choices.setText("☰")
+        btn_choices.setToolTip(
+            f"Choices: a list of {name} values for this tab, so it becomes a drop-down "
+            "(" + ", ".join(choices) + ")"
+            if choices
+            else f"Choices: make {name} a drop-down list on this tab"
+        )
+        btn_choices.clicked.connect(lambda _=False, n=name: self.edit_token_choices(n))
+        self.l_tokens.addWidget(btn_choices, row, 3)
         if own:
             self._own_tokens.add(name)
             btn = QToolButton()
             btn.setText("✕")
             btn.setToolTip(f"Remove {name} from this tab")
             btn.clicked.connect(lambda _=False, n=name: self.remove_custom_token(n))
-            self.l_tokens.addWidget(btn, row, 3)
+            self.l_tokens.addWidget(btn, row, 4)
         self.token_inputs[name] = ent
         self.token_saved[name] = chk
+
+    def edit_token_choices(self, name):
+        from PyQt6.QtWidgets import QInputDialog
+
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            f"Choices for {name}",
+            f"One {name} per line. On this tab {name} becomes a drop-down of these;\n"
+            "leave it empty to type it again.",
+            "\n".join(self._token_choices.get(name, [])),
+        )
+        if ok:
+            self.set_token_choices(name, text.splitlines())
+
+    def set_token_choices(self, name, choices):
+        """The list ``name``'s drop-down offers on this tab (an empty list: a text box again)."""
+        unique = list(dict.fromkeys(c.strip() for c in choices if c and c.strip()))
+        if unique == self._token_choices.get(name, []):
+            return
+        if unique:
+            self._token_choices[name] = unique
+        else:
+            self._token_choices.pop(name, None)
+        self.refresh_tokens()
+        self.settings_changed()
 
     def request_add_custom_token(self):
         from PyQt6.QtWidgets import QInputDialog
@@ -1325,6 +1346,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
         self.line_mass.set_data([], [])
         self.line_flow.set_data([], [])
         self.clear_fit_drawing()
+        self.clear_fits()  # they were fits of these readings
 
         self.table.setRowCount(0)
 
@@ -1349,137 +1371,6 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, QWidget)
     def manual_apply_filters(self):
         self.last_flow_calc_n = -1
         self.update_gui_components()
-
-    # --- the fit range: typed in, or boxed on the chart ---------------------------------------------
-
-    def _x_shown(self):
-        """The x of each reading as the chart shows it (Duration or Timestamp minutes)."""
-        if self.combo_xaxis.currentText() == "Timestamp":
-            x = list(self.get_wall_clock_data())
-            if len(x) == len(self.times_min):
-                return x
-        return list(self.times_min)
-
-    def toggle_fit_box(self, on):
-        for cid in getattr(self, "_fit_cids", []):
-            self.canvas.mpl_disconnect(cid)
-        self._fit_cids = []
-        self._fit_x0 = None
-        if on:
-            self._fit_cids = [
-                self.canvas.mpl_connect("button_press_event", self._fit_press),
-                self.canvas.mpl_connect("motion_notify_event", self._fit_motion),
-                self.canvas.mpl_connect("button_release_event", self._fit_release),
-            ]
-            self.canvas.setCursor(Qt.CursorShape.CrossCursor)
-            self.lbl_fit_result.setText("Drag across the chart over the readings to fit.")
-        else:
-            self.canvas.unsetCursor()
-
-    def _on_chart(self, event):
-        return event.inaxes in (self.ax_mass, self.ax_flow) and event.xdata is not None
-
-    def _fit_press(self, event):
-        if event.button != 1 or not self._on_chart(event):
-            return
-        self._fit_x0 = self._fit_x1 = event.xdata
-        self._show_fit_span(event.xdata, event.xdata)
-
-    def _fit_motion(self, event):
-        if self._fit_x0 is None or not self._on_chart(event):
-            return
-        self._fit_x1 = event.xdata
-        self._show_fit_span(self._fit_x0, self._fit_x1)
-
-    def _fit_release(self, event):
-        if self._fit_x0 is None:
-            return
-        if self._on_chart(event):
-            self._fit_x1 = event.xdata
-        start, end = sorted((self._fit_x0, self._fit_x1))
-        self._fit_x0 = None
-        self.btn_fit_box.setChecked(False)  # one box per press of the button
-        self.fit_range_from_box(start, end)
-
-    def fit_range_from_box(self, start, end):
-        """A box drawn from start to end (in the chart's x): fill Fit Start/End, then fit."""
-        inside = [i for i, x in enumerate(self._x_shown()) if start <= x <= end]
-        if len(inside) < 2:
-            self._show_fit_span(None, None)
-            self.lbl_fit_result.setText("Fewer than 2 readings in that box: drag over more of the line.")
-            return False
-        self.ent_fit_start.setText(f"{round(self.times_min[inside[0]], 3):g}")
-        self.ent_fit_end.setText(f"{round(self.times_min[inside[-1]], 3):g}")
-        self.apply_linear_fit()
-        return True
-
-    def _show_fit_span(self, start, end):
-        """Shade the fit range on the chart (None: no shading). An artist, not a patch, so
-        auto-scale doesn't stretch the axis to it."""
-        span = getattr(self, "fit_span", None)
-        if span is not None:
-            try:
-                span.remove()
-            except (ValueError, NotImplementedError):
-                pass
-            self.fit_span = None
-        if start is not None and end is not None:
-            rect = Rectangle(
-                (start, 0),
-                end - start,
-                1,
-                transform=self.ax_mass.get_xaxis_transform(),
-                facecolor="#f1c40f",
-                edgecolor="#f39c12",
-                alpha=0.2,
-                zorder=0,
-            )
-            self.fit_span = self.ax_mass.add_artist(rect)
-        self.canvas.draw_idle()
-
-    def clear_fit_drawing(self, *_):
-        self.line_fit.set_data([], [])
-        self._show_fit_span(None, None)
-        if hasattr(self, "lbl_fit_result"):
-            self.lbl_fit_result.setText("")
-
-    def apply_linear_fit(self):
-        if len(self.times_min) < 2:
-            return
-        try:
-            start_min = float(self.ent_fit_start.text())
-            end_min = float(self.ent_fit_end.text())
-        except ValueError:
-            self.lbl_fit_result.setText("Fit Start and Fit End need numbers (minutes).")
-            return
-
-        valid_indices = [i for i, t in enumerate(self.times_min) if start_min <= t <= end_min]
-        if len(valid_indices) < 2:
-            self.lbl_fit_result.setText("Fewer than 2 readings between Fit Start and Fit End.")
-            return
-
-        x_vals = [self.times_min[i] for i in valid_indices]
-        y_vals = [self.weights[i] for i in valid_indices]
-        x_shown = self._x_shown()  # draw where the chart shows these readings (Timestamp axis too)
-
-        try:
-            slope, intercept, r_value, p_value, std_err = scipy.stats.linregress(x_vals, y_vals)
-            fit_y = [slope * x + intercept for x in x_vals]
-            self.line_fit.set_data([x_shown[i] for i in valid_indices], fit_y)
-            self._show_fit_span(x_shown[valid_indices[0]], x_shown[valid_indices[-1]])
-            unit = self.current_unit if getattr(self, "unit_set", False) else "g"
-            self.lbl_fit_result.setText(
-                f"{x_vals[0]:.2f} to {x_vals[-1]:.2f} min, {len(x_vals)} readings\n"
-                f"Slope {slope:.4f} {unit}/min · R² {r_value**2:.4f}"
-            )
-
-            note = f"\n[Linear Fit: {start_min} to {end_min} min] Avg Flow Rate: {slope:.4f} g/min | R²: {r_value**2:.4f}"
-            self.txt_notes.append(note)
-            self.unsaved_changes = True
-            if self.app:
-                self.app.set_unsaved_state(self.tab_name, True)
-        except Exception as e:
-            QMessageBox.critical(self, "Error", str(e))
 
     def log_calibration(self):
         try:

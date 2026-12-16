@@ -166,6 +166,8 @@ class ExportMixin:
                 if flw is not None:
                     data_ws[f"D{row_idx}"].number_format = "0.0000"
 
+            self.write_fits_sheet(wb)  # every fit in the Analysis section's table (analysis.py)
+
             chart_ws = wb.create_sheet("Chart")
             chart = ScatterChart()
             chart.title = f"{self.tab_name} - Weight vs. Time"
