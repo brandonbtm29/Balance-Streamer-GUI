@@ -75,6 +75,8 @@ class ExportMixin:
         if quick_save:
             if hasattr(self, "last_saved_filepath") and self.last_saved_filepath:
                 filepath = self.last_saved_filepath
+            elif getattr(self, "loaded_from", None):
+                filepath = unique_path(default_path)  # never over the file Load Data read (or another)
             else:
                 filepath = default_path
         elif auto:

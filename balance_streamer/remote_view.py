@@ -39,7 +39,7 @@ from PyQt6.QtWidgets import (
 
 from . import remote_api
 from .balance_tab import PILL_STYLE
-from .widgets import SectionGroup, WrapRow, readout
+from .widgets import RunStrip, SectionGroup, readout
 
 log = logging.getLogger("balance_streamer.remote")
 
@@ -176,6 +176,7 @@ class RemoteTabView(QWidget):
         self.lbl_mass_value = readout(info, "Mass", "-00000.000 mg")
         self.lbl_flow_value = readout(info, "Flow", "-0000.0000 g/min")
         self.lbl_elapsed_value = readout(info, "Elapsed", "000:00:00")
+        info.addStretch(1)  # the readings stay together on the left; the buttons have the row below
 
         self.run_buttons = QWidget()
         actions = QHBoxLayout(self.run_buttons)
@@ -221,12 +222,7 @@ class RemoteTabView(QWidget):
             self.btn_clear,
         ]
 
-        self.run_strip = WrapRow(readings, self.run_buttons)
-        self.run_strip.setObjectName("runStrip")
-        self.run_strip.setStyleSheet(
-            "#runStrip { border: 1px solid palette(mid); border-radius: 8px; background: palette(base); }"
-        )
-        self.run_strip.grid.setContentsMargins(12, 6, 12, 6)
+        self.run_strip = RunStrip(readings, self.run_buttons)
         main.addWidget(self.run_strip)
 
         self.lbl_link = QLabel("")

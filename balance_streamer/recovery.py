@@ -9,6 +9,7 @@ import time
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -19,11 +20,75 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .datafile import DataFileError, read_data_file
+
 log = logging.getLogger(__name__)
 
 
 class RecoveryMixin:
-    """Part of BalanceTab: crash-protection backups: pruning old rows and restoring a lost session."""
+    """Part of BalanceTab: crash-protection backups: pruning old rows and restoring a lost session;
+    and Load Data, which shows the readings from a saved Excel or CSV file."""
+
+    # --- Load Data ---------------------------------------------------------------------------------
+
+    def request_load_data(self, path=None):
+        """The Load Data button: pick a saved Excel file (the app's own, or any with time and mass
+        columns) or a CSV file, and show its readings in this tab. Returns True if it loaded."""
+        if self.recording:
+            QMessageBox.information(
+                self, "Load Data", "Stop recording first: loading replaces this tab's readings."
+            )
+            return False
+        if path is None:
+            start = os.path.abspath(self.ent_save_folder.text().strip() or "Data")
+            if not os.path.isdir(start):
+                start = os.getcwd()
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Load Data",
+                start,
+                "Readings (*.xlsx *.csv);;Excel files (*.xlsx);;CSV files (*.csv);;All files (*)",
+            )
+            if not path:
+                return False
+        if self.times_sec and self.unsaved_changes:
+            answer = QMessageBox.question(
+                self, "Load Data", "This tab's readings aren't saved to Excel. Replace them with the file's?"
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        try:
+            readings = read_data_file(path)
+        except (DataFileError, OSError) as e:
+            log.warning("Couldn't load %s: %s", path, e)
+            QMessageBox.warning(self, "Load Data", str(e))
+            return False
+        self.load_readings(readings, path)
+        return True
+
+    def load_readings(self, readings, path):
+        """Put ``readings`` (datafile.Readings) in this tab in place of its own."""
+        self.clear_data()
+        self.timestamps.extend(readings.timestamps)
+        self.times_min.extend(readings.minutes)
+        self.times_sec.extend(m * 60.0 for m in readings.minutes)
+        self.weights.extend(readings.masses)
+        self.flow_rates.extend(readings.flows)
+        start = readings.start()
+        if start is not None:
+            self.session_start_time = start  # <Start Date> and <Start Time> in file names
+        self.start_time = time.time() - self.times_sec[-1]
+        self.last_recorded_time = self.times_sec[-1]
+        # The file's own flows are kept; without any, they're worked out with this tab's settings.
+        self.last_flow_calc_n = len(self.times_sec) if any(f is not None for f in readings.flows) else 0
+        self.loaded_from = path
+        name = os.path.basename(path)
+        self.ax_mass.set_title(f"{self.tab_name} - {name}", color="black")
+        skipped = f" ({readings.skipped} rows without a time or mass skipped)" if readings.skipped else ""
+        self.lbl_status.setText(f"Status: Loaded {len(readings)} readings from {name}{skipped}")
+        self.update_button_text()
+        self.update_gui_components()
+        log.info("Loaded %d readings from %s into %s", len(readings), path, self.tab_name)
 
     def prune_backup_file(self):
         if not os.path.exists(self.backup_path):

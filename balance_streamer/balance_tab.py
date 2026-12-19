@@ -47,6 +47,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
 from .analysis import AnalysisMixin
+from .capacity import CapacityMixin
 from .detect import DetectionCancelled, Detector, save_sample
 from .export import ExportMixin
 from .flow import FlowMixin
@@ -63,7 +64,7 @@ from .sections import (
 from .serial_worker import SerialWorker, available_ports
 from .tab_config import TabConfigMixin
 from .update_panel import _Task
-from .widgets import ChoiceBox, SectionGroup, WrapLabel, WrapRow, readout
+from .widgets import ChoiceBox, RunStrip, SectionGroup, WrapLabel, readout
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +72,9 @@ log = logging.getLogger(__name__)
 PILL_STYLE = "background: {}; color: white; font-weight: bold; border-radius: 10px; padding: 3px 10px;"
 
 
-class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, AnalysisMixin, QWidget):
+class BalanceTab(
+    FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, AnalysisMixin, CapacityMixin, QWidget
+):
     """One tab per balance: connection, live chart, table, filters and saving."""
 
     def __init__(self, parent=None, app=None, tab_name="Balance"):
@@ -126,7 +129,8 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
             self.btn_record.setText("⏹ Stop")
             self.btn_record.setStyleSheet("background-color: #c0392b; color: white; font-weight: bold;")
         else:
-            self.btn_record.setText("▶ Resume" if self.times_sec else "▶ Record")
+            resumable = self.times_sec and not getattr(self, "loaded_from", None)
+            self.btn_record.setText("▶ Resume" if resumable else "▶ Record")
             self.btn_record.setStyleSheet("background-color: #1e8449; color: white; font-weight: bold;")
 
     def build_ui(self):
@@ -236,6 +240,13 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
         self.lbl_status.setWordWrap(True)
         l_conn.addWidget(self.lbl_status)
         pages["connect"].addWidget(gb_conn)
+
+        # --- Max load: the warning when the balance nears it (capacity.py) ---
+        gb_load = SectionGroup("Max load")
+        l_load = QVBoxLayout()
+        gb_load.setLayout(l_load)
+        self._build_capacity(l_load, create_form_row)
+        pages["connect"].addWidget(gb_load)
 
         # --- Record ---
         gb_rec = SectionGroup("Recording")
@@ -519,8 +530,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
     # --- the run strip: status, live readings and what you press during a run ----------------------
 
     def _build_run_strip(self, main_layout):
-        """State and live readings, then every action as a button. The buttons fill the rest of the
-        row, and move to a row of their own when the window is too narrow for both."""
+        """State and live readings on top, every action as a button in a row below them."""
         readings = QWidget()
         info = QHBoxLayout(readings)
         info.setContentsMargins(0, 0, 0, 0)
@@ -530,6 +540,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
         self.lbl_mass_value = readout(info, "Mass", "-00000.000 mg")
         self.lbl_flow_value = readout(info, "Flow", "-0000.0000 g/min")
         self.lbl_elapsed_value = readout(info, "Elapsed", "000:00:00")
+        info.addStretch(1)  # the readings stay together on the left; the buttons have the row below
 
         self.run_buttons = QWidget()
         actions = QHBoxLayout(self.run_buttons)
@@ -555,14 +566,15 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
         )
         self.btn_save_graph = action("🖼 Save Graph PNG", lambda: self.save_graph())
         self.btn_recover = action("↺ Recover Session", lambda: self.prompt_session_recovery())
+        self.btn_load = action(
+            "📂 Load Data",
+            lambda: self.request_load_data(),
+            "Show the readings from a saved Excel file or a CSV file in this tab (to look at them, fit them "
+            "or save them again)",
+        )
         self.btn_clear = action("🗑 Clear Data", lambda: self.request_clear_data())
 
-        self.run_strip = WrapRow(readings, self.run_buttons)
-        self.run_strip.setObjectName("runStrip")
-        self.run_strip.setStyleSheet(
-            "#runStrip { border: 1px solid palette(mid); border-radius: 8px; background: palette(base); }"
-        )
-        self.run_strip.grid.setContentsMargins(12, 6, 12, 6)
+        self.run_strip = RunStrip(readings, self.run_buttons)
         main_layout.addWidget(self.run_strip)
         self.update_button_text()
         self._update_run_strip()
@@ -591,6 +603,9 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
             self.ent_steady_tol,
             self.ent_steady_min,
             self.ent_density,
+            self.ent_capacity,
+            self.ent_warn_pct,
+            self.ent_alert_pct,
             self.ent_save_folder,
             self.ent_save_template,
             self.ent_autosave_min,
@@ -611,6 +626,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
             self.chk_auto_stop,
             self.chk_use_global_template,
             self.chk_save_on_pause,
+            self.chk_load_alerts,
         ):
             widget.toggled.connect(self.settings_changed)
         for widget in (self.combo_filter, self.combo_xaxis, self.combo_autosave, self.combo_fit_model):
@@ -660,7 +676,10 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
             text, colour = "● Recording · not connected", "#b9770e"
         else:
             text, colour = "● Not connected", "#5f6368"
-        if text != self._state_text:
+        note, note_colour = self.load_note()
+        if note:
+            text, colour = text + note, note_colour
+        if text != self._state_text or colour != self._state_colour:
             self._state_text, self._state_colour = text, colour
             self.lbl_state.setText(text)
             self.lbl_state.setStyleSheet(PILL_STYLE.format(colour))
@@ -982,6 +1001,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
 
         if self.app:
             self.app.save_connection(self.tab_name, brand, port)
+            self.show_cable()
 
     # --- Detect: which balance is on this port? (detect.py) --------------------------------------
 
@@ -1118,6 +1138,7 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
         """A reading from the serial thread. read_time is when the line arrived (time.time())."""
         self._last_value = value
         self._last_unit = unit or self._last_unit
+        self.check_load()  # recording or not: a jar fills either way
         if not self.recording:
             return
         if read_time is None:
@@ -1294,6 +1315,15 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
         import datetime
 
         if not self.recording:
+            if getattr(self, "loaded_from", None):  # a loaded file is never carried on with live readings
+                answer = QMessageBox.question(
+                    self,
+                    "Record",
+                    f"This tab shows {os.path.basename(self.loaded_from)}. Clear it and start a new run?",
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                self.clear_data()
             if len(self.times_sec) == 0:
                 self.start_time = time.time()
                 self.session_start_time = datetime.datetime.now()
@@ -1339,9 +1369,13 @@ class BalanceTab(FlowMixin, ExportMixin, RecoveryMixin, TabConfigMixin, Analysis
         self.last_recorded_time = 0.0
         self.last_flow_calc_n = 0
         self.last_saved_filepath = None
+        self.loaded_from = None  # Load Data's file, if the readings came from one
         self.unsaved_changes = False
         if self.app:
             self.app.set_unsaved_state(self.tab_name, False)
+        self.ax_mass.set_title(f"{self.tab_name} - Live Weight Data", color="black")
+        if hasattr(self, "btn_record"):
+            self.update_button_text()
 
         self.line_mass.set_data([], [])
         self.line_flow.set_data([], [])

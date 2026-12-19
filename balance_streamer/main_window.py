@@ -25,6 +25,8 @@ from PyQt6.QtWidgets import (
 import single_instance
 
 from . import __version__, config_merge
+from .alerts import Alerts
+from .alerts_page import AlertsSettingsPage
 from .balance_tab import BalanceTab
 from .cables import cable_of, holds_other_cable, port_with_cable, usable_cable
 from .paths import APP_DIR, CONFIG_DIR
@@ -138,6 +140,7 @@ class MultiBalanceApp(QMainWindow):
                     log.warning("Moved it to %s.unreadable", self.config_path)
                 except OSError:
                     log.exception("Couldn't move %s aside", self.config_path)
+        self.alerts = Alerts(CONFIG_DIR, lambda: self.config)  # phone alerts (ntfy) for max load
         self._window_state = load_window_state()  # read before the tabs, which restore their dividers
 
         # Main Layout
@@ -193,6 +196,7 @@ class MultiBalanceApp(QMainWindow):
         self.remote_settings = RemoteSettings(REMOTE_DIR)
         self.remote_host = RemoteHost(self, REMOTE_DIR, self.remote_settings, __version__)
         settings_tab.add_page("🌐 Sharing", RemoteSettingsPage(self.remote_host))
+        settings_tab.add_page("📱 Alerts", AlertsSettingsPage(self))
         self.remote_view = RemoteView(self, self.remote_settings, REMOTE_DIR)
         corner.insertWidget(0, self.remote_view.box)
 
@@ -647,6 +651,7 @@ class MultiBalanceApp(QMainWindow):
             return
         self.remote_view.close()
         self.remote_host.close()
+        self.alerts.close()
         self.remember_window_state()
         for tab in self.tab_objects:
             if hasattr(tab, "save_tab_settings"):

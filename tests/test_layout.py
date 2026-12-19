@@ -5,11 +5,10 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
+from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
 from balance_streamer.paths import CONFIG_DIR
 from balance_streamer.sections import DEFAULT_SECTION, SECTION_KEYS, section_order
-from balance_streamer.widgets import WrapRow
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +103,7 @@ def test_every_action_is_a_button_with_its_icon(tab, monkeypatch):
         "⚡ Quick Save",
         "🖼 Save Graph PNG",
         "↺ Recover Session",
+        "📂 Load Data",
         "🗑 Clear Data",
     ]
     called = []
@@ -116,37 +116,20 @@ def test_every_action_is_a_button_with_its_icon(tab, monkeypatch):
     assert called == ["clear", "recover", "graph", ("excel", True)]
 
 
-def test_buttons_fill_the_row_and_move_down_when_narrow():
-    first = QPushButton("State and readings " * 3)
-    second = QWidget()
-    row_layout = QHBoxLayout(second)
-    for i in range(7):
-        row_layout.addWidget(QPushButton(f"Button {i}"))
-    row = WrapRow(first, second)
-    row.show()
-    try:
-        row.resize(row.side_by_side_width() + 200, 80)
-        QApplication.processEvents()
-        assert row.one_row and row.grid.getItemPosition(row.grid.indexOf(second))[:2] == (0, 1)
-        assert second.width() > second.minimumSizeHint().width()  # the extra width went to the buttons
-
-        row.resize(row.side_by_side_width() - 1, 80)
-        QApplication.processEvents()
-        assert not row.one_row and row.grid.getItemPosition(row.grid.indexOf(second))[:2] == (1, 0)
-        assert row.minimumWidth() < row.side_by_side_width()  # the window can still be made narrow
-    finally:
-        row.close()
-
-
-def test_run_strip_wraps_by_its_width_and_never_holds_the_window_wide(window):
-    """Font sizes differ between computers (and CI), so this checks the rule, not a pixel width."""
+def test_run_strip_has_the_buttons_in_a_row_below_the_readings(window):
+    """Brandon (2.5): the state and readings on top, the buttons on their own row under them."""
     window.resize(1900, 1000)
     window.show()
-    for _ in range(5):  # the strip's own layout settles a few events after the window's
+    for _ in range(5):
         QApplication.processEvents()
-    strip = window.tab_objects[0].run_strip
-    assert strip.one_row == (strip.width() >= strip.side_by_side_width())
-    assert strip.minimumWidth() < strip.side_by_side_width()
+    tab = window.tab_objects[0]
+    strip = tab.run_strip
+    assert strip.buttons.geometry().top() >= strip.readings.geometry().bottom()
+    buttons = [b for b in strip.buttons.findChildren(QPushButton) if b.isVisible()]
+    tops = [b.geometry().top() for b in buttons]
+    assert max(tops) - min(tops) <= 3  # one row (the bold Record button can sit a pixel lower)
+    assert tab.btn_load in buttons and buttons[-1] is tab.btn_clear
+    assert strip.buttons.width() > strip.buttons.minimumSizeHint().width()  # they share the full width
 
 
 def test_tab_bar_menu_and_double_click(window, monkeypatch):
@@ -197,7 +180,7 @@ def test_open_section_is_restored_and_closed_counts(tab):
 def test_dividers_saved_by_1_8_leave_the_panel_and_chart_usable(tab, old_sizes):
     """1.8 saved a three-column divider (left column, chart, right column); 2.0's has two parts."""
     from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QSplitter, QWidget
+    from PyQt6.QtWidgets import QSplitter
 
     old = QSplitter(Qt.Orientation.Horizontal)
     for _ in old_sizes:

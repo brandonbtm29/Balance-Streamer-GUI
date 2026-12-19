@@ -95,6 +95,10 @@ class TabConfigMixin:
             "steady_tol": self.ent_steady_tol.text(),
             "steady_min": self.ent_steady_min.text(),
             "density": self.ent_density.text(),
+            "capacity_g": self.ent_capacity.text(),
+            "warn_pct": self.ent_warn_pct.text(),
+            "alert_pct": self.ent_alert_pct.text(),
+            "load_alerts": self.chk_load_alerts.isChecked(),
             "experiment_notes": self.txt_notes.toPlainText(),
             "save_folder": self.ent_save_folder.text().strip(),
             "use_global_template": self.chk_use_global_template.isChecked(),
@@ -233,6 +237,14 @@ class TabConfigMixin:
             self.ent_steady_min.setText(settings["steady_min"])
         if "density" in settings:
             self.ent_density.setText(settings["density"])
+        if "capacity_g" in settings:
+            self.ent_capacity.setText(settings["capacity_g"])
+        if "warn_pct" in settings:
+            self.ent_warn_pct.setText(settings["warn_pct"])
+        if "alert_pct" in settings:
+            self.ent_alert_pct.setText(settings["alert_pct"])
+        if isinstance(settings.get("load_alerts"), bool):
+            self.chk_load_alerts.setChecked(settings["load_alerts"])
         if "use_global_template" in settings:
             self.chk_use_global_template.setChecked(settings["use_global_template"])
         if "save_template" in settings:

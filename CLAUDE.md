@@ -58,6 +58,7 @@ PyQt6 desktop app that streams several lab balances at once over RS-232/USB seri
 - 13 Dec 2026: v2.0.0, the rail-and-panel layout (run strip, section rail, Settings → Section Order), the + New Tab button, and the 1.8 divider fix in `restore_layout`.
 - 13 Dec 2026: v2.1.0, every action a button with its icon (`widgets.WrapRow`), + New Tab and Load Tab Configuration side by side, five sections (`sections.MERGED` maps 2.0's keys).
 - 14 Dec 2026: v2.2.0, Sharing (`remote_*.py`, port 8652; both CC copies, brand's and the Lab account's, set up alike), the Lachoi unit fix, token ticks and the rebuilt Saving section.
+- 18 Dec 2026: v2.5.0, Load Data (`datafile.py`, `RecoveryMixin.request_load_data`), the run strip in two rows (`widgets.RunStrip`), max load warnings (`capacity.py`: `LoadWatch`, brand defaults, the pill) and phone alerts through ntfy (`alerts.py`, adapted from the pump app's `ntfy_notify.py`; Settings → Alerts in `alerts_page.py`; topic in `secrets.json` in the settings folder).
 - 15 Dec 2026: v2.4.0, Analysis fitting (`fitting.py`, `analysis.py`: four equations, Find steady flow, the Fits table and the Excel Fits sheet), token drop-downs per tab (`widgets.ChoiceBox`, `tab_token_choices`) and `widgets.WrapLabel` for the next-file preview.
 - 14 Dec 2026: v2.3.0, config.json saves merge with what other computers wrote (`config_merge.py`; `save_config`, `pull_config` every 3 s, `follow_config` per tab), tab settings save 1.5 s after a change, Save Globally fixed, and Box on chart for the linear fit.
 

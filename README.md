@@ -173,7 +173,7 @@ Version 1.0.0 has no update button: update it once by running `git pull` in the 
    Tabs and saved configurations are kept in `config.json` in the settings folder, so computers that
    share it see the same ones; each computer keeps its own port for each balance.
 
-The buttons above the chart, left to right:
+The strip above the chart shows the state and live readings, with the buttons in a row under them, left to right:
 
 | Button | What it does |
 |---|---|
@@ -183,7 +183,24 @@ The buttons above the chart, left to right:
 | ⚡ Quick Save | Overwrite the last saved file without asking |
 | 🖼 Save Graph PNG | Save the chart as an image |
 | ↺ Recover Session | Restore a run from the backup files |
+| 📂 Load Data | Show the readings from a saved Excel or CSV file in this tab, to look at, fit or save again (Record then starts a new run) |
 | 🗑 Clear Data | Clear the readings in this tab and start a new run (asks first if they aren't saved to Excel) |
+
+### Max load and phone alerts
+
+Each tab's **Connect** section has the balance's **Max load** (leave it blank for its brand's: 500 g
+for Lachoi, 5000 g for Bonvoisin), **Warn at** (80 % of it) and **Alert at** (90 %). When the load stays
+past a level for 5 seconds, the status pill above the chart turns amber or red and shows the percentage,
+here and on computers watching through Sharing, recording or not. It also shows which cable the
+balance is on: each USB-to-serial cable has a serial number of its own, and the tab follows its
+balance's cable from port to port, so each tab's Max load stays with its balance.
+
+With **Settings → Alerts** turned on, each level also sends one phone alert through
+[ntfy](https://ntfy.sh): everyone installs the free ntfy app and subscribes to the topic there (the
+Masterflex Pump app's topic works too, so the same phones get both apps' alerts). The alert level is
+sent at the urgent priority. A level alerts again only after the load drops well below the warn level,
+as when the jar is emptied. **Send a test alert** checks it; a tab's own checkbox keeps its warnings
+off the phones. The topic is kept in `secrets.json` in the settings folder, never in the code or logs.
 
 ### Analysis: fitting a stretch of the run
 

@@ -45,3 +45,12 @@ Things that would count as security issues:
 - The updater installing anything other than a published release of this repository
 - Sharing answering a computer that isn't paired, or a command when access is "watch"
 - Personal data or secrets ending up in the repository or its history
+
+## Phone alerts (ntfy)
+
+Settings → Alerts sends a balance's max load warnings to phones through [ntfy](https://ntfy.sh).
+An ntfy topic works like a shared password: anyone who knows it can read and post to it, so it is a
+long random name, kept in `secrets.json` in the settings folder (ignored by git and never written to
+the logs; it is blanked out of error messages). The alerts carry only the tab's name, the load in
+grams and the computer's name. They go out over HTTPS from a background thread, and only while the
+alerts are turned on.

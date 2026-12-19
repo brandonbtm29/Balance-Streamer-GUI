@@ -4,6 +4,33 @@ All notable changes to Balance Streamer. Versions follow [Semantic Versioning](h
 new features bump the middle number (1.0.0 → 1.1.0) and fixes bump the last (1.0.0 → 1.0.1).
 A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 
+## [2.5.0] - 2026-12-18
+
+### Added
+- **Max load warnings**: each tab has a Max load (blank: its brand's, 500 g for Lachoi and 5000 g for
+  Bonvoisin), Warn at (80 %) and Alert at (90 %) in its Connect section. Near the warn level the
+  status pill turns amber with the percentage, near the alert level red, also on computers watching
+  through Sharing, whether or not the tab is recording. A level must last 5 seconds first, so one wild
+  reading doesn't set it off.
+- **Phone alerts (Settings → Alerts)** through ntfy, as the Masterflex Pump app sends them (the same
+  topic works, so the same phones): each level sends one alert (the alert level at the urgent
+  priority), again only after the load has dropped well below the warn level, as when the jar is
+  emptied. Off until turned on; the topic is kept in `secrets.json` in the settings folder, never in
+  the code or the logs; alerts that can't go out are kept and retried for up to a day; Send a test
+  alert. A tab can keep its warnings off the phones.
+- The Connect section shows **which cable a balance is on** (its USB-to-serial cable's serial number,
+  by which the tab finds it on any port).
+- **📂 Load Data**: shows the readings from a saved Excel file (the app's own, or any with a time and a
+  mass column) or a CSV file (the backup files, or another program's export: commas, semicolons or
+  tabs, decimal commas, minutes, seconds or timestamps) in the tab, to look at, fit or save again.
+  The file's flows are kept; a file without any gets them worked out with the tab's settings. Record
+  then starts a new run (it asks first) instead of adding live readings to the file's, and Quick Save
+  never writes over the loaded file.
+
+### Changed
+- **The buttons above the chart have a row of their own**, under the state and live readings, which
+  stay together on the left (also in the Sharing view).
+
 ## [2.4.0] - 2026-12-15
 
 ### Added
@@ -385,7 +412,8 @@ version number, tests and a proper README.
 Earlier versions were co-developed with Google Gemini in Antigravity; development continues with
 Claude (Anthropic).
 
-[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/brandonbtm29/Balance-Streamer-GUI/compare/v2.1.0...v2.2.0
