@@ -39,6 +39,11 @@ def test_topic_and_server_checks():
     assert alerts.check_server("https://ntfy.sh") == "" and alerts.check_server("http://ntfy.sh")
 
 
+def test_a_new_topic_is_long_and_random():
+    a, b = alerts.new_topic(), alerts.new_topic()
+    assert a != b and a.startswith("balances-") and alerts.check_topic(a) == ""
+
+
 def test_settings_default_to_off_on_ntfy_sh():
     assert alerts.settings({}) == {"enabled": False, "server": "https://ntfy.sh"}
     assert alerts.settings({"alerts": {"enabled": True, "server": "ftp://x"}})["server"] == "https://ntfy.sh"
@@ -149,6 +154,14 @@ def test_the_alerts_page(window, monkeypatch):
     page._topic_changed()
     assert window.alerts.topic() == TOPIC
     assert page.ent_topic.echoMode() == page.ent_topic.EchoMode.Password  # not shown on screen
+
+    assert page.make_topic(ask=False) and window.alerts.topic().startswith("balances-")
+    page.copy_topic()
+    from PyQt6.QtWidgets import QApplication as _App
+
+    assert _App.clipboard().text() == window.alerts.topic()
+    page.ent_topic.setText(TOPIC)
+    page._topic_changed()
 
     page.chk_enabled.setChecked(True)
     assert window.config["alerts"]["enabled"] is True and page.lbl_state.text() == "Phone alerts are on."

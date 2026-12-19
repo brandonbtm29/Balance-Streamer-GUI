@@ -18,6 +18,8 @@ import json
 import logging
 import os
 import re
+import secrets
+import string
 import threading
 import time
 import urllib.error
@@ -47,10 +49,16 @@ MIN_TOPIC = 20
 # --- settings ----------------------------------------------------------------------------------
 
 
+def new_topic(length=28):
+    """A long random topic name, which nobody can guess."""
+    chars = string.ascii_letters + string.digits
+    return "balances-" + "".join(secrets.choice(chars) for _ in range(length))
+
+
 def check_topic(topic):
     """ "" if ``topic`` is a usable, hard-to-guess topic name, else what's wrong."""
     if not topic:
-        return "No topic yet: enter the one the phones are subscribed to (the pump app's works)."
+        return "No topic yet: press Make a topic (or enter the one the phones already use)."
     if not _TOPIC.fullmatch(topic):
         return f"A topic is {MIN_TOPIC} to 64 letters, digits, - or _ (a short one can be guessed)."
     return ""

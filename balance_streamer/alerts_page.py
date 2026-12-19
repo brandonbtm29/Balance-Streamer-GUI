@@ -16,9 +16,9 @@ from . import alerts
 from .widgets import SectionGroup
 
 HELP = (
-    "Each person installs the free ntfy app (iPhone or Android) and subscribes to the topic below; "
-    "no account is needed. The Masterflex Pump app's topic works too, so the same phones get both "
-    "apps' alerts. Each balance's levels are in its Connection section (Max load, Warn at, Alert at). "
+    "Press Make a topic once, then each person installs the free ntfy app (iPhone or Android) and "
+    "subscribes to that topic; no account is needed. If the phones already follow a topic (the "
+    "Masterflex Pump app's, say), enter that one instead so they get both apps' alerts. Each balance's levels are in its Connection section (Max load, Warn at, Alert at). "
     "The topic is kept in secrets.json in the settings folder, never in the code or the logs."
 )
 
@@ -53,6 +53,16 @@ class AlertsSettingsPage(QWidget):
             )
         )
         row.addWidget(self.btn_show)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        self.btn_make = QPushButton("Make a topic")
+        self.btn_make.setToolTip("A new long random topic name; then add it in the ntfy app on each phone")
+        self.btn_make.clicked.connect(self.make_topic)
+        row.addWidget(self.btn_make)
+        self.btn_copy = QPushButton("Copy topic")
+        self.btn_copy.setToolTip("To send it to the people who should get the alerts (privately)")
+        self.btn_copy.clicked.connect(self.copy_topic)
+        row.addWidget(self.btn_copy)
         lay.addLayout(row)
 
         row = QHBoxLayout()
@@ -146,6 +156,30 @@ class AlertsSettingsPage(QWidget):
         self.app.config["alerts"] = saved
         self.app.save_config()
         self.refresh()
+
+    def make_topic(self, ask=True):
+        from PyQt6.QtWidgets import QMessageBox
+
+        if ask and self.app.alerts.topic():
+            answer = QMessageBox.question(
+                self,
+                "Make a topic",
+                "Replace the topic? Phones subscribed to the old one stop getting the balances' alerts.",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        self.ent_topic.setText(alerts.new_topic())
+        self._topic_changed()
+        return True
+
+    def copy_topic(self):
+        from PyQt6.QtWidgets import QApplication
+
+        topic = self.app.alerts.topic()
+        if topic:
+            QApplication.clipboard().setText(topic)
+            self.lbl_state.setText("Topic copied: send it privately; anyone who has it can read the alerts.")
+            self.lbl_state.setStyleSheet("")
 
     def send_test(self):
         self._topic_changed()

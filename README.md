@@ -196,8 +196,9 @@ balance is on: each USB-to-serial cable has a serial number of its own, and the 
 balance's cable from port to port, so each tab's Max load stays with its balance.
 
 With **Settings → Alerts** turned on, each level also sends one phone alert through
-[ntfy](https://ntfy.sh): everyone installs the free ntfy app and subscribes to the topic there (the
-Masterflex Pump app's topic works too, so the same phones get both apps' alerts). The alert level is
+[ntfy](https://ntfy.sh). Press **Make a topic** once and send it (**Copy topic**) to the people who
+should get the alerts; each installs the free ntfy app and subscribes to it. If the phones already
+follow a topic (the Masterflex Pump app's, say), enter that one instead. The alert level is
 sent at the urgent priority. A level alerts again only after the load drops well below the warn level,
 as when the jar is emptied. **Send a test alert** checks it; a tab's own checkbox keeps its warnings
 off the phones. The topic is kept in `secrets.json` in the settings folder, never in the code or logs.

@@ -15,7 +15,8 @@ A change to how the whole app looks or works bumps the first (1.8.1 → 2.0.0).
 - **Phone alerts (Settings → Alerts)** through ntfy, as the Masterflex Pump app sends them (the same
   topic works, so the same phones): each level sends one alert (the alert level at the urgent
   priority), again only after the load has dropped well below the warn level, as when the jar is
-  emptied. Off until turned on; the topic is kept in `secrets.json` in the settings folder, never in
+  emptied. Off until turned on; **Make a topic** creates a long random topic and **Copy topic** puts
+  it on the clipboard to send to the others; the topic is kept in `secrets.json` in the settings folder, never in
   the code or the logs; alerts that can't go out are kept and retried for up to a day; Send a test
   alert. A tab can keep its warnings off the phones.
 - The Connect section shows **which cable a balance is on** (its USB-to-serial cable's serial number,
